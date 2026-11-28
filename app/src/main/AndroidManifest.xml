@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
+        android:icon="@mipmap/ic_launcher"
         android:label="LeiStick"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
