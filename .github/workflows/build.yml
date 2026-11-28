@@ -1,4 +1,4 @@
-name: Build BT Proto APK
+name: Build LeiStick Release APK
 
 on:
   push:
@@ -30,11 +30,18 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Decode Keystore
+        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/leistick.jks
 
-      - name: Upload APK
+      - name: Build Release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease
+
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
-          name: BTProto-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: LeiStick-v1.0.0-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
