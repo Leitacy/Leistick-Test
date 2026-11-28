@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:translateX="22" android:translateY="22">
+        <!-- Sinyal dalgaları -->
+        <path android:pathData="M22,14 C27.5,9.5 36.5,9.5 42,14"
+            android:strokeColor="#22D3EE" android:strokeWidth="3.2" android:strokeLineCap="round"/>
+        <path android:pathData="M16,9.5 C24.8,2.8 39.2,2.8 48,9.5"
+            android:strokeColor="#6366F1" android:strokeWidth="2.6" android:strokeLineCap="round"/>
+        <!-- Dış halka -->
+        <path android:pathData="M32,18 A19,19 0 1,0 32,56 A19,19 0 1,0 32,18 Z"
+            android:fillColor="#0F172A" android:strokeColor="#22D3EE" android:strokeWidth="3.2"/>
+        <!-- 4 yön noktası -->
+        <path android:pathData="M32,21 A1.8,1.8 0 1,0 32,24.6 A1.8,1.8 0 1,0 32,21 Z" android:fillColor="#22D3EE"/>
+        <path android:pathData="M32,49.4 A1.8,1.8 0 1,0 32,53 A1.8,1.8 0 1,0 32,49.4 Z" android:fillColor="#6366F1"/>
+        <path android:pathData="M17.5,35.2 A1.8,1.8 0 1,0 17.5,38.8 A1.8,1.8 0 1,0 17.5,35.2 Z" android:fillColor="#38BDF8"/>
+        <path android:pathData="M46.5,35.2 A1.8,1.8 0 1,0 46.5,38.8 A1.8,1.8 0 1,0 46.5,35.2 Z" android:fillColor="#818CF8"/>
+        <!-- Analog başlık -->
+        <path android:pathData="M32,27.5 A9.5,9.5 0 1,0 32,46.5 A9.5,9.5 0 1,0 32,27.5 Z" android:fillColor="#38BDF8"/>
+        <path android:pathData="M32,32 A5,5 0 1,0 32,42 A5,5 0 1,0 32,32 Z" android:fillColor="#0B1120"/>
+    </group>
+</vector>
