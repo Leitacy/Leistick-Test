@@ -24,6 +24,13 @@
       overflow: auto !important;
       touch-action: pan-x pan-y !important;
     }
+    /* "+" butonunu ekran kaydırılsa bile sağ altta sabit tut */
+    #fabAddControl {
+      position: fixed !important;
+      right: 16px !important;
+      bottom: 64px !important;
+    }
+
     .canvas-bg.canvas-unlocked::after {
       content: "";
       display: block;
