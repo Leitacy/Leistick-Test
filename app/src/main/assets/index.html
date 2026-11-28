@@ -19,6 +19,19 @@
     .canvas-bg {
       background-color: #090e1a;
     }
+    /* Ekran kaydırma kilidi açıldığında 1400x1000px kaydırılabilir alan oluştur */
+    .canvas-bg.canvas-unlocked {
+      overflow: auto !important;
+      touch-action: pan-x pan-y !important;
+    }
+    .canvas-bg.canvas-unlocked::after {
+      content: "";
+      display: block;
+      width: 1400px;
+      height: 1000px;
+      pointer-events: none;
+    }
+
     .canvas-grid-visible {
       background-image:
         radial-gradient(rgba(148, 163, 184, 0.22) 1.15px, transparent 1.15px),
@@ -145,6 +158,19 @@
         <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M15 14l5-5-5-5" />
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 20v-7a4 4 0 014-4h12" />
+        </svg>
+      </button>
+      <button id="btnScrollLock" type="button" title="Ekran Kaydırma Kilidi" aria-label="Ekran Kaydırma Kilidi"
+        class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-800/80 hover:bg-slate-700 active:scale-95 border border-slate-700/70 text-slate-200 flex items-center justify-center transition-all">
+        <!-- Kapalı Kilit (Varsayılan) -->
+        <svg id="iconLockClosed" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0110 0v4"></path>
+        </svg>
+        <!-- Açık Kilit -->
+        <svg id="iconLockOpen" class="hidden w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 019.9-1"></path>
         </svg>
       </button>
 
@@ -2901,6 +2927,23 @@
       });
 
       // --- OLAY DİNLEYİCİLERİ ---
+
+        // Ekran Kaydırma Kilidi
+      let isScrollLocked = true;
+      const btnScrollLock = document.getElementById('btnScrollLock');
+      const canvasEl = document.querySelector('.canvas-bg');
+      if (btnScrollLock && canvasEl) {
+        btnScrollLock.addEventListener('click', () => {
+          isScrollLocked = !isScrollLocked;
+          canvasEl.classList.toggle('canvas-unlocked', !isScrollLocked);
+          document.getElementById('iconLockClosed').classList.toggle('hidden', !isScrollLocked);
+          document.getElementById('iconLockOpen').classList.toggle('hidden', isScrollLocked);
+          btnScrollLock.classList.toggle('text-cyan-400', !isScrollLocked);
+          btnScrollLock.classList.toggle('border-cyan-500/50', !isScrollLocked);
+          btnScrollLock.classList.toggle('bg-cyan-500/15', !isScrollLocked);
+        });
+      }
+
 
       $('btnOpenDrawer').addEventListener('click', openDrawer);
       $('btnCloseDrawer').addEventListener('click', closeDrawer);
