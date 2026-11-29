@@ -2198,7 +2198,7 @@
         return el;
       }
 
-      // --- TASARIM MODU ---
+            // --- TASARIM MODU ---
 
       function bindEditModeEvents(el, ctrl) {
         let startX = 0, startY = 0;
@@ -2206,8 +2206,22 @@
         let preDragSnapshot = null;
         let hasMoved = false;
 
+        el.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          try { el.setPointerCapture(e.pointerId); } catch (err) {}
+          startX = e.clientX;
+          startY = e.clientY;
+          origX = ctrl.x;
+          origY = ctrl.y;
+          preDragSnapshot = deepClone(appState.controls);
+          hasMoved = false;
+          el.classList.add('is-dragging');
+        });
+
         el.addEventListener('pointermove', (e) => {
           if (!el.classList.contains('is-dragging')) return;
+          e.stopPropagation();
           const dx = (e.clientX - startX) / zoom;
           const dy = (e.clientY - startY) / zoom;
           if (Math.hypot(dx, dy) > 6) hasMoved = true;
@@ -2232,36 +2246,9 @@
           }
         });
 
-
-        el.addEventListener('pointermove', (e) => {
-          if (!el.classList.contains('is-dragging')) return;
-          const dx = e.clientX - startX;
-          const dy = e.clientY - startY;
-          if (Math.hypot(dx, dy) > 6) hasMoved = true;
-
-          if (hasMoved) {
-            const rect = workspace.getBoundingClientRect();
-            const maxX = Math.max(0, rect.width - el.offsetWidth);
-            const maxY = Math.max(0, rect.height - el.offsetHeight);
-            let nextX = origX + dx;
-            let nextY = origY + dy;
-
-            if (appState.settings.snapToGrid) {
-              nextX = Math.round(nextX / GRID_SIZE) * GRID_SIZE;
-              nextY = Math.round(nextY / GRID_SIZE) * GRID_SIZE;
-            }
-            nextX = Math.max(0, Math.min(maxX, Math.round(nextX)));
-            nextY = Math.max(0, Math.min(maxY, Math.round(nextY)));
-
-            el.style.left = nextX + 'px';
-            el.style.top = nextY + 'px';
-            ctrl.x = nextX;
-            ctrl.y = nextY;
-          }
-        });
-
         const finishDrag = (e) => {
           if (!el.classList.contains('is-dragging')) return;
+          e.stopPropagation();
           try {
             if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
           } catch (err) {}
@@ -2280,6 +2267,9 @@
         el.addEventListener('pointerup', finishDrag);
         el.addEventListener('pointercancel', finishDrag);
       }
+
+
+        
 
       // --- KONTROL MODU ---
 
