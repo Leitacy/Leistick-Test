@@ -16,14 +16,51 @@
       -webkit-user-select: none;
     }
 
+    /* Dikey telefon ekranlarında üst çubuğun taşmasını önle */
+    @media (max-width: 420px) {
+      header {
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+        gap: 4px !important;
+      }
+      header button[id^="btn"] {
+        height: 32px !important;
+      }
+      #btnOpenDrawer, #btnUndo, #btnRedo, #btnScrollLock, #btnClearAll {
+        width: 32px !important;
+        min-width: 32px !important;
+      }
+
+      #btnModePlay, #btnModeEdit {
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+        font-size: 10px !important;
+      }
+      #btnOpenHwModal {
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+        gap: 4px !important;
+      }
+      #hwStatusLabel {
+        font-size: 10px !important;
+      }
+    }
+
+    /* "Çalışma Alanı Boş" uyarı metnini ekranda sabit tut */
+    #emptyState {
+      position: fixed !important;
+      top: 50% !important;
+      left: 50% !important;
+      transform: translate(-50%, -50%) !important;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+
     .canvas-bg {
       background-color: #090e1a;
     }
-    /* Ekran kaydırma kilidi açıldığında 1400x1000px kaydırılabilir alan oluştur */
-    .canvas-bg.canvas-unlocked {
-      overflow: auto !important;
-      touch-action: pan-x pan-y !important;
-    }
+    
     /* "+" butonunu ekran kaydırılsa bile sağ altta sabit tut */
     #fabAddControl {
       position: fixed !important;
@@ -31,13 +68,25 @@
       bottom: 64px !important;
     }
 
-    .canvas-bg.canvas-unlocked::after {
-      content: "";
-      display: block;
+    /* Tuval dış çerçevesi (ekran penceresi) */
+    .canvas-bg {
+      position: relative;
+      overflow: hidden !important;
+      touch-action: none !important;
+    }
+
+    /* Hareket eden ve yakınlaşan asıl ızgara + buton yüzeyi (1400x1000px) */
+    #canvasStage {
+      position: absolute;
+      top: 0;
+      left: 0;
       width: 1400px;
       height: 1000px;
-      pointer-events: none;
+      transform-origin: 0 0;
+      
+      will-change: transform;
     }
+
 
     .canvas-grid-visible {
       background-image:
@@ -197,7 +246,8 @@
   </header>
 
   <!-- ETKİLEŞİMLİ KUMANDA ÇALIŞMA ALANI (CANVAS) -->
-  <main id="workspace" class="flex-1 relative overflow-hidden canvas-bg canvas-grid-visible">
+  <main id="workspace" class="flex-1 relative overflow-hidden canvas-bg">
+    <div id="canvasStage" class"canvas-grid-visible"></div>
     <div id="emptyState" class="hidden absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
       <div class="w-14 h-14 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-center mb-3 text-slate-500 shadow-lg">
         <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
@@ -1956,7 +2006,7 @@
         settingShowSerial.checked = appState.settings.showSerialMonitor;
         selectLineEnding.value = appState.settings.lineEnding || 'none';
 
-        workspace.classList.toggle('canvas-grid-visible', appState.settings.showGrid);
+        canvasStage.classList.toggle('canvas-grid-visible', appState.settings.showGrid);
         serialPanel.classList.toggle('hidden', !appState.settings.showSerialMonitor);
       }
 
@@ -1993,12 +2043,12 @@
       }
 
       function renderWorkspace() {
-        workspace.querySelectorAll('.control-item').forEach((el) => el.remove());
+        canvasStage.querySelectorAll('.control-item').forEach((el) => el.remove());
         emptyState.classList.toggle('hidden', appState.controls.length > 0);
         updateToolbarButtons();
 
         appState.controls.forEach((ctrl) => {
-          workspace.appendChild(createControlElement(ctrl));
+          canvasStage.appendChild(createControlElement(ctrl));
         });
       }
 
@@ -2156,17 +2206,32 @@
         let preDragSnapshot = null;
         let hasMoved = false;
 
-        el.addEventListener('pointerdown', (e) => {
-          e.preventDefault();
-          try { el.setPointerCapture(e.pointerId); } catch (err) {}
-          startX = e.clientX;
-          startY = e.clientY;
-          origX = ctrl.x;
-          origY = ctrl.y;
-          preDragSnapshot = deepClone(appState.controls);
-          hasMoved = false;
-          el.classList.add('is-dragging');
+        el.addEventListener('pointermove', (e) => {
+          if (!el.classList.contains('is-dragging')) return;
+          const dx = (e.clientX - startX) / zoom;
+          const dy = (e.clientY - startY) / zoom;
+          if (Math.hypot(dx, dy) > 6) hasMoved = true;
+
+          if (hasMoved) {
+            const maxX = Math.max(0, CANVAS_W - el.offsetWidth);
+            const maxY = Math.max(0, CANVAS_H - el.offsetHeight);
+            let nextX = origX + dx;
+            let nextY = origY + dy;
+
+            if (appState.settings.snapToGrid) {
+              nextX = Math.round(nextX / GRID_SIZE) * GRID_SIZE;
+              nextY = Math.round(nextY / GRID_SIZE) * GRID_SIZE;
+            }
+            nextX = Math.max(0, Math.min(maxX, Math.round(nextX)));
+            nextY = Math.max(0, Math.min(maxY, Math.round(nextY)));
+
+            el.style.left = nextX + 'px';
+            el.style.top = nextY + 'px';
+            ctrl.x = nextX;
+            ctrl.y = nextY;
+          }
         });
+
 
         el.addEventListener('pointermove', (e) => {
           if (!el.classList.contains('is-dragging')) return;
@@ -2935,14 +3000,60 @@
 
       // --- OLAY DİNLEYİCİLERİ ---
 
-        // Ekran Kaydırma Kilidi
+            // === TUVAL BOYUTU, PAN & PINCH-TO-ZOOM MOTORU ===
+      const CANVAS_W = 1400; // Normal telefon ekranının ~4 katı alan
+      const CANVAS_H = 1000;
+      const MAX_ZOOM = 1.25; // Maksimum %125 yakınlaştırma
+
       let isScrollLocked = true;
+      let panX = 0;
+      let panY = 0;
+      let zoom = 1;
+
+      const canvasViewport = document.querySelector('.canvas-bg');
+      const canvasStage = document.getElementById('canvasStage');
       const btnScrollLock = document.getElementById('btnScrollLock');
-      const canvasEl = document.querySelector('.canvas-bg');
-      if (btnScrollLock && canvasEl) {
+    
+      function getMinZoom() {
+        if (!canvasViewport) return 0.3;
+        // Buton koyulabilecek tüm alan (1400x1000) ekrana sığana kadar uzaklaştır
+        return Math.min(
+          canvasViewport.clientWidth / CANVAS_W,
+          canvasViewport.clientHeight / CANVAS_H,
+          1
+        );
+      }
+
+      function clampPan() {
+        if (!canvasViewport) return;
+        const vpW = canvasViewport.clientWidth;
+        const vpH = canvasViewport.clientHeight;
+        const scaledW = CANVAS_W * zoom;
+        const scaledH = CANVAS_H * zoom;
+
+        if (scaledW <= vpW) {
+          panX = (vpW - scaledW) / 2;
+        } else {
+          panX = Math.min(0, Math.max(vpW - scaledW, panX));
+        }
+
+        if (scaledH <= vpH) {
+          panY = (vpH - scaledH) / 2;
+        } else {
+          panY = Math.min(0, Math.max(vpH - scaledH, panY));
+        }
+      }
+
+      function applyCanvasTransform() {
+        if (!canvasStage) return;
+        clampPan();
+        canvasStage.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`;
+      }
+
+      // Kilit Butonu: Kilitlenince panX, panY ve zoom SIFIRLANMAZ, olduğu yerde kalır
+      if (btnScrollLock) {
         btnScrollLock.addEventListener('click', () => {
           isScrollLocked = !isScrollLocked;
-          canvasEl.classList.toggle('canvas-unlocked', !isScrollLocked);
           document.getElementById('iconLockClosed').classList.toggle('hidden', !isScrollLocked);
           document.getElementById('iconLockOpen').classList.toggle('hidden', isScrollLocked);
           btnScrollLock.classList.toggle('text-cyan-400', !isScrollLocked);
@@ -2950,6 +3061,79 @@
           btnScrollLock.classList.toggle('bg-cyan-500/15', !isScrollLocked);
         });
       }
+
+      // Tek Parmak Kaydırma + İki Parmak Yakınlaştırma/Uzaklaştırma (Sadece Kilit Açıkken)
+      const activePointers = new Map();
+      let lastPinchDist = null;
+      let lastPanPoint = null;
+
+      if (canvasViewport) {
+        canvasViewport.addEventListener('pointerdown', (e) => {
+          if (isScrollLocked) return;
+          // Bir kontrol butonunun üstünden başlandıysa tuvali kaydırma
+          if (e.target.closest('.control-item, [data-control-id], .ctrl')) return;
+
+          activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          canvasViewport.setPointerCapture(e.pointerId);
+
+          if (activePointers.size === 1) {
+            lastPanPoint = { x: e.clientX, y: e.clientY };
+            lastPinchDist = null;
+          } else if (activePointers.size === 2) {
+            const pts = Array.from(activePointers.values());
+            lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            lastPanPoint = null;
+          }      
+        });
+
+        canvasViewport.addEventListener('pointermove', (e) => {
+          if (isScrollLocked || !activePointers.has(e.pointerId)) return;
+          activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+          if (activePointers.size === 1 && lastPanPoint) {
+            panX += e.clientX - lastPanPoint.x;
+            panY += e.clientY - lastPanPoint.y;
+            lastPanPoint = { x: e.clientX, y: e.clientY };
+            applyCanvasTransform();
+          } else if (activePointers.size === 2) {
+            const pts = Array.from(activePointers.values());
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            if (lastPinchDist) {
+              const rect = canvasViewport.getBoundingClientRect();
+              const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+              const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+
+              const oldZoom = zoom;
+              const newZoom = Math.min(MAX_ZOOM, Math.max(getMinZoom(), oldZoom * (dist / lastPinchDist)));
+
+              // İki parmağın orta noktasını sabit tutarak yakınlaştır
+              panX = midX - ((midX - panX) / oldZoom) * newZoom;
+              panY = midY - ((midY - panY) / oldZoom) * newZoom;
+              zoom = newZoom;
+              applyCanvasTransform();
+            }
+            lastPinchDist = dist;
+          }
+         });
+
+        const endPointer = (e) => {
+            activePointers.delete(e.pointerId);
+          if (activePointers.size === 1) {
+            const p = Array.from(activePointers.values())[0];
+            lastPanPoint = { x: p.x, y: p.y };
+            lastPinchDist = null;
+          }else {
+            lastPanPoint = null;
+            lastPinchDist = null;
+          }
+        };
+
+        canvasViewport.addEventListener('pointerup', endPointer);
+        canvasViewport.addEventListener('pointercancel', endPointer);
+        window.addEventListener('resize', applyCanvasTransform);
+        applyCanvasTransform();
+      }
+
 
 
       $('btnOpenDrawer').addEventListener('click', openDrawer);
