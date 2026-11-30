@@ -1,602 +1,3284 @@
-package com.btproto.android;
-
-import android.Manifest;
-import android.annotation.SuppressLint;
-import android.bluetooth.BluetoothAdapter;
-import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothHidDevice;
-import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
-import android.bluetooth.BluetoothProfile;
-import android.content.Context;
-import android.content.pm.PackageManager;
-import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
-
-import com.btproto.core.BluetoothTransport;
-
-import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-
-public class HidBluetoothManager implements BluetoothTransport {
-
-    public interface RegistrationListener {
-        void onRegistrationChanged(boolean registered);
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="description" content="LeiStick — Modüler Arduino, ESP32 ve HID Bluetooth Kumanda Stüdyosu" />
+  <title>LeiStick — Modüler Kumanda Stüdyosu</title>
+  <!-- Tailwind CSS, GitHub Actions'ta derlenip bu klasöre yazılır (tailwind.css). CDN kullanılmaz. -->
+  <link rel="stylesheet" href="tailwind.css" />
+  <style>
+    html, body {
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
     }
 
-    private static final int REPORT_ID_KEYBOARD = 1;
-    private static final int REPORT_ID_CONSUMER = 2;
-    private static final int REPORT_ID_MOUSE    = 3;
+    /* Dikey telefon ekranlarında üst çubuğun taşmasını önle */
+    @media (max-width: 420px) {
+      header {
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+        gap: 4px !important;
+      }
+      header button[id^="btn"] {
+        height: 32px !important;
+      }
+      #btnOpenDrawer, #btnUndo, #btnRedo, #btnScrollLock, #btnClearAll {
+        width: 32px !important;
+        min-width: 32px !important;
+      }
 
-    // Report ID 1: 8-byte Keyboard (6-Key Rollover)
-    // Report ID 2: 2-byte Consumer Control (Media)
-    // Report ID 3: 4-byte Relative Mouse (Buttons, X, Y, Wheel)
-    private static final byte[] HID_REPORT_DESCRIPTOR = new byte[] {
-        // --- KEYBOARD (Report ID 1) ---
-        (byte) 0x05, (byte) 0x01, // Usage Page (Generic Desktop)
-        (byte) 0x09, (byte) 0x06, // Usage (Keyboard)
-        (byte) 0xA1, (byte) 0x01, // Collection (Application)
-        (byte) 0x85, (byte) REPORT_ID_KEYBOARD,
-        (byte) 0x05, (byte) 0x07, //   Usage Page (Key Codes)
-        (byte) 0x19, (byte) 0xE0, //   Usage Minimum (224)
-        (byte) 0x29, (byte) 0xE7, //   Usage Maximum (231)
-        (byte) 0x15, (byte) 0x00, //   Logical Minimum (0)
-        (byte) 0x25, (byte) 0x01, //   Logical Maximum (1)
-        (byte) 0x75, (byte) 0x01, //   Report Size (1)
-        (byte) 0x95, (byte) 0x08, //   Report Count (8)
-        (byte) 0x81, (byte) 0x02, //   Input (Data, Variable, Absolute) - Modifiers
-        (byte) 0x95, (byte) 0x01, //   Report Count (1)
-        (byte) 0x75, (byte) 0x08, //   Report Size (8)
-        (byte) 0x81, (byte) 0x01, //   Input (Constant) - Reserved
-        (byte) 0x95, (byte) 0x06, //   Report Count (6)
-        (byte) 0x75, (byte) 0x08, //   Report Size (8)
-        (byte) 0x15, (byte) 0x00, //   Logical Minimum (0)
-        (byte) 0x25, (byte) 0x65, //   Logical Maximum (101)
-        (byte) 0x05, (byte) 0x07, //   Usage Page (Key Codes)
-        (byte) 0x19, (byte) 0x00, //   Usage Minimum (0)
-        (byte) 0x29, (byte) 0x65, //   Usage Maximum (101)
-        (byte) 0x81, (byte) 0x00, //   Input (Data, Array) - 6 Keys
-        (byte) 0xC0,              // End Collection
-
-        // --- CONSUMER / MEDIA (Report ID 2) ---
-        (byte) 0x05, (byte) 0x0C, // Usage Page (Consumer)
-        (byte) 0x09, (byte) 0x01, // Usage (Consumer Control)
-        (byte) 0xA1, (byte) 0x01, // Collection (Application)
-        (byte) 0x85, (byte) REPORT_ID_CONSUMER,
-        (byte) 0x15, (byte) 0x00, //   Logical Minimum (0)
-        (byte) 0x26, (byte) 0xFF, (byte) 0x03, // Logical Maximum (1023)
-        (byte) 0x19, (byte) 0x00, //   Usage Minimum (0)
-        (byte) 0x2A, (byte) 0xFF, (byte) 0x03, // Usage Maximum (1023)
-        (byte) 0x75, (byte) 0x10, //   Report Size (16)
-        (byte) 0x95, (byte) 0x01, //   Report Count (1)
-        (byte) 0x81, (byte) 0x00, //   Input (Data, Array)
-        (byte) 0xC0,              // End Collection
-
-        // --- RELATIVE MOUSE (Report ID 3) ---
-        (byte) 0x05, (byte) 0x01, // Usage Page (Generic Desktop)
-        (byte) 0x09, (byte) 0x02, // Usage (Mouse)
-        (byte) 0xA1, (byte) 0x01, // Collection (Application)
-        (byte) 0x85, (byte) REPORT_ID_MOUSE,
-        (byte) 0x09, (byte) 0x01, //   Usage (Pointer)
-        (byte) 0xA1, (byte) 0x00, //   Collection (Physical)
-        (byte) 0x05, (byte) 0x09, //     Usage Page (Buttons)
-        (byte) 0x19, (byte) 0x01, //     Usage Minimum (1)
-        (byte) 0x29, (byte) 0x03, //     Usage Maximum (3) - Left, Right, Middle
-        (byte) 0x15, (byte) 0x00, //     Logical Minimum (0)
-        (byte) 0x25, (byte) 0x01, //     Logical Maximum (1)
-        (byte) 0x95, (byte) 0x03, //     Report Count (3)
-        (byte) 0x75, (byte) 0x01, //     Report Size (1)
-        (byte) 0x81, (byte) 0x02, //     Input (Data, Variable, Absolute)
-        (byte) 0x95, (byte) 0x01, //     Report Count (1)
-        (byte) 0x75, (byte) 0x05, //     Report Size (5) - Padding
-        (byte) 0x81, (byte) 0x01, //     Input (Constant)
-        (byte) 0x05, (byte) 0x01, //     Usage Page (Generic Desktop)
-        (byte) 0x09, (byte) 0x30, //     Usage (X)
-        (byte) 0x09, (byte) 0x31, //     Usage (Y)
-        (byte) 0x09, (byte) 0x38, //     Usage (Wheel)
-        (byte) 0x15, (byte) 0x81, //     Logical Minimum (-127)
-        (byte) 0x25, (byte) 0x7F, //     Logical Maximum (127)
-        (byte) 0x75, (byte) 0x08, //     Report Size (8)
-        (byte) 0x95, (byte) 0x03, //     Report Count (3)
-        (byte) 0x81, (byte) 0x06, //     Input (Data, Variable, Relative)
-        (byte) 0xC0,              //   End Collection
-        (byte) 0xC0               // End Collection
-    };
-
-    private static final Map<String, Byte> KEY_MAP = new HashMap<>();
-    private static final Map<String, Byte> MOD_MAP = new HashMap<>();
-    private static final Map<String, Integer> MEDIA_MAP = new HashMap<>();
-
-    static {
-        // Harfler A-Z
-        for (char c = 'A'; c <= 'Z'; c++) {
-            KEY_MAP.put(String.valueOf(c), (byte) (0x04 + (c - 'A')));
-        }
-        // Rakamlar 1-9, 0
-        for (int i = 1; i <= 9; i++) {
-            KEY_MAP.put(String.valueOf(i), (byte) (0x1E + (i - 1)));
-        }
-        KEY_MAP.put("0", (byte) 0x27);
-
-        // Fonksiyon ve kontrol tuşları
-        KEY_MAP.put("ENTER", (byte) 0x28);
-        KEY_MAP.put("ESC", (byte) 0x29);
-        KEY_MAP.put("BACKSPACE", (byte) 0x2A);
-        KEY_MAP.put("TAB", (byte) 0x2B);
-        KEY_MAP.put("SPACE", (byte) 0x2C);
-        KEY_MAP.put("MINUS", (byte) 0x2D);
-        KEY_MAP.put("EQUAL", (byte) 0x2E);
-        KEY_MAP.put("CAPSLOCK", (byte) 0x39);
-        for (int i = 1; i <= 12; i++) {
-            KEY_MAP.put("F" + i, (byte) (0x3A + (i - 1)));
-        }
-        KEY_MAP.put("RIGHT", (byte) 0x4F);
-        KEY_MAP.put("LEFT", (byte) 0x50);
-        KEY_MAP.put("DOWN", (byte) 0x51);
-        KEY_MAP.put("UP", (byte) 0x52);
-
-        // Modifier tuşları
-        MOD_MAP.put("CTRL", (byte) 0x01);
-        MOD_MAP.put("LCTRL", (byte) 0x01);
-        MOD_MAP.put("SHIFT", (byte) 0x02);
-        MOD_MAP.put("LSHIFT", (byte) 0x02);
-        MOD_MAP.put("ALT", (byte) 0x04);
-        MOD_MAP.put("LALT", (byte) 0x04);
-        MOD_MAP.put("GUI", (byte) 0x08);
-        MOD_MAP.put("WIN", (byte) 0x08);
-        MOD_MAP.put("RCTRL", (byte) 0x10);
-        MOD_MAP.put("RSHIFT", (byte) 0x20);
-        MOD_MAP.put("RALT", (byte) 0x40);
-
-        // Medya / TV tuşları
-        MEDIA_MAP.put("PLAY_PAUSE", 0x00CD);
-        MEDIA_MAP.put("NEXT", 0x00B5);
-        MEDIA_MAP.put("PREV", 0x00B6);
-        MEDIA_MAP.put("STOP", 0x00B7);
-        MEDIA_MAP.put("MUTE", 0x00E2);
-        MEDIA_MAP.put("VOL_UP", 0x00E9);
-        MEDIA_MAP.put("VOL_DOWN", 0x00EA);
-        MEDIA_MAP.put("HOME", 0x0223);
-        MEDIA_MAP.put("BACK", 0x0224);
+      #btnModePlay, #btnModeEdit {
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+        font-size: 10px !important;
+      }
+      #btnOpenHwModal {
+        padding-left: 6px !important;
+        padding-right: 6px !important;
+        gap: 4px !important;
+      }
+      #hwStatusLabel {
+        font-size: 10px !important;
+      }
     }
 
-    private final Context appContext;
-    private final BluetoothAdapter btAdapter;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Object stateLock = new Object();
-
-    private volatile Listener listener;
-    private volatile RegistrationListener regListener;
-    private volatile State state = State.DISCONNECTED;
-    private volatile boolean registered = false;
-
-    private BluetoothHidDevice hidDevice;
-    private BluetoothDevice hostDevice;
-    private String connectedAddress;
-
-    // Çoklu tuş (6-Key Rollover) ve Fare buton durumu
-    private final List<Byte> activeKeys = new ArrayList<>(6);
-    private byte activeModifiers = 0;
-    private byte activeMouseButtons = 0;
-
-    public HidBluetoothManager(Context context) {
-        this.appContext = context.getApplicationContext();
-        this.btAdapter = BluetoothAdapter.getDefaultAdapter();
+    /* "Çalışma Alanı Boş" uyarı metnini ekranda sabit tut */
+    #emptyState {
+      position: fixed !important;
+      top: 50% !important;
+      left: 50% !important;
+      transform: translate(-50%, -50%) !important;
+      pointer-events: none;
+      z-index: 5;
     }
 
-    public static boolean isSupported() {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.P;
+
+    .canvas-bg {
+      background-color: #090e1a;
+    }
+    
+    /* "+" butonunu ekran kaydırılsa bile sağ altta sabit tut */
+    #fabAddControl {
+      position: fixed !important;
+      right: 16px !important;
+      bottom: 64px !important;
     }
 
-    public void setRegistrationListener(RegistrationListener listener) {
-        this.regListener = listener;
+    /* Tuval dış çerçevesi (ekran penceresi) */
+    .canvas-bg {
+      position: relative;
+      overflow: hidden !important;
+      touch-action: none !important;
     }
 
-    public boolean isRegistered() {
-        return registered;
+    /* Hareket eden ve yakınlaşan asıl ızgara + buton yüzeyi (1400x1000px) */
+    #canvasStage {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1400px;
+      height: 1000px;
+      transform-origin: 0 0;
+      
+      will-change: transform;
     }
 
-    @Override
-    public void setListener(Listener listener) {
-        this.listener = listener;
+
+    .canvas-grid-visible {
+      background-image:
+        radial-gradient(rgba(148, 163, 184, 0.22) 1.15px, transparent 1.15px),
+        linear-gradient(to right, rgba(30, 41, 59, 0.3) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(30, 41, 59, 0.3) 1px, transparent 1px);
+      background-size: 16px 16px, 64px 64px, 64px 64px;
     }
 
-    @Override
-    public State getState() {
-        return state;
+    .control-item {
+      touch-action: none;
+      transition: box-shadow 0.16s ease, transform 0.12s ease, border-color 0.16s ease, opacity 0.2s ease;
+    }
+    .control-item.is-dragging {
+      z-index: 45 !important;
+      transform: scale(1.04);
+      opacity: 0.92;
+      box-shadow: 0 18px 38px rgba(0, 0, 0, 0.6);
+    }
+    .control-item.is-pressed {
+      transform: scale(0.95);
+    }
+    .control-item.is-locked {
+      opacity: 0.48;
+      filter: grayscale(0.45);
     }
 
-    @Override
-    public String getConnectedAddress() {
-        return connectedAddress;
+    @keyframes shakeError {
+      0%, 100% { transform: translateX(0); }
+      20% { transform: translateX(-5px); }
+      40% { transform: translateX(5px); }
+      60% { transform: translateX(-4px); }
+      80% { transform: translateX(4px); }
+    }
+    .animate-shake {
+      animation: shakeError 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
     }
 
-    @SuppressLint("MissingPermission")
-    public void prepare() {
-        if (!isSupported() || btAdapter == null || !btAdapter.isEnabled() || !hasConnectPermission()) {
-            return;
-        }
-        if (hidDevice != null) {
-            if (!registered) registerHidApp();
-            return;
-        }
-        try {
-            btAdapter.getProfileProxy(appContext, profileListener, BluetoothProfile.HID_DEVICE);
-        } catch (RuntimeException e) {
-            notifyError(ErrorCode.CONNECTION_FAILED, "HID profili başlatılamadı: " + e.getMessage());
-        }
+    .slider-thumb.spring-back {
+      transition: top 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), left 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
-    @SuppressLint("MissingPermission")
-    public void suspend() {
-        disconnect();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hidDevice != null && registered) {
-            try {
-                hidDevice.unregisterApp();
-            } catch (RuntimeException ignored) { }
-        }
-        registered = false;
-        notifyReg(false);
+    .ps-joystick-well {
+      background: radial-gradient(circle at 50% 50%, #050811 45%, #0f172a 85%, #1e293b 100%);
+      box-shadow:
+        inset 0 6px 16px rgba(0, 0, 0, 0.85),
+        inset 0 -2px 6px rgba(255, 255, 255, 0.06),
+        0 2px 10px rgba(0, 0, 0, 0.5);
+      touch-action: none;
+    }
+    .ps-joystick-cap {
+      background: radial-gradient(circle at 38% 35%, #475569 0%, #1e293b 48%, #0f172a 100%);
+      box-shadow:
+        0 8px 18px rgba(0, 0, 0, 0.78),
+        0 2px 4px rgba(0, 0, 0, 0.6),
+        inset 0 2px 4px rgba(255, 255, 255, 0.16),
+        inset 0 -4px 8px rgba(0, 0, 0, 0.65);
+      will-change: transform;
+    }
+    .ps-joystick-cap-inner {
+      background: radial-gradient(circle at 60% 60%, #1e293b 0%, #0b1120 75%, #020617 100%);
+      box-shadow:
+        inset 0 3px 8px rgba(0, 0, 0, 0.9),
+        inset 0 -1px 2px rgba(255, 255, 255, 0.08);
+    }
+    .ps-joystick-cap.spring-back {
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
-    @SuppressLint("MissingPermission")
-    public void release() {
-        suspend();
-        if (btAdapter != null && hidDevice != null) {
-            try {
-                btAdapter.closeProfileProxy(BluetoothProfile.HID_DEVICE, hidDevice);
-            } catch (RuntimeException ignored) { }
-        }
-        hidDevice = null;
-        executor.shutdownNow();
+    #drawerPanel {
+      transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    #drawerBackdrop {
+      transition: opacity 0.24s ease;
     }
 
-    @SuppressLint("MissingPermission")
-    @Override
-    public void connect(String address) {
-        if (!isSupported()) {
-            notifyError(ErrorCode.ADAPTER_UNAVAILABLE, "HID için Android 9+ gerekir.");
-            return;
-        }
-        if (btAdapter == null || !btAdapter.isEnabled()) {
-            notifyError(ErrorCode.BLUETOOTH_DISABLED, "Bluetooth kapalı.");
-            return;
-        }
-        if (!hasConnectPermission()) {
-            notifyError(ErrorCode.PERMISSION_DENIED, "Bluetooth izni yok.");
-            return;
-        }
-        if (hidDevice == null || !registered) {
-            prepare();
-            notifyError(ErrorCode.CONNECTION_FAILED, "HID servisi hazırlanıyor, 1 saniye sonra tekrar deneyin.");
-            return;
-        }
-        try {
-            BluetoothDevice device = btAdapter.getRemoteDevice(address);
-            synchronized (stateLock) {
-                state = State.CONNECTING;
-                connectedAddress = address;
-            }
-            notifyState(State.CONNECTING);
-            if (!hidDevice.connect(device)) {
-                teardown(DisconnectReason.ERROR, "HID bağlantısı reddedildi. Cihazı unutup yeniden eşleştirin.");
-            }
-        } catch (RuntimeException e) {
-            teardown(DisconnectReason.ERROR, "Bağlantı hatası: " + e.getMessage());
-        }
+    .thin-scroll::-webkit-scrollbar {
+      width: 5px;
+      height: 5px;
     }
-
-    @SuppressLint("MissingPermission")
-    @Override
-    public void disconnect() {
-        clearAllInputs();
-        BluetoothDevice target = hostDevice;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && hidDevice != null && target != null) {
-            try {
-                hidDevice.disconnect(target);
-            } catch (RuntimeException ignored) { }
-        }
-        teardown(DisconnectReason.USER_REQUESTED, "Bağlantı kesildi.");
+    .thin-scroll::-webkit-scrollbar-track {
+      background: transparent;
     }
+    .thin-scroll::-webkit-scrollbar-thumb {
+      background: #334155;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans h-[100dvh] w-full flex flex-col overflow-hidden">
 
-    @Override
-    public boolean send(byte[] data) {
-        if (state != State.CONNECTED || hidDevice == null || hostDevice == null || data == null) {
+  <!-- MİNİMALİST ÜST ARAÇ ÇUBUĞU -->
+  <header class="shrink-0 bg-slate-900/95 border-b border-slate-800/90 px-2 sm:px-4 py-2 flex items-center justify-between gap-1.5 sm:gap-2 z-30 backdrop-blur">
+    <button id="btnOpenDrawer" type="button" title="Menü" aria-label="Menüyü Aç"
+      class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-800/80 hover:bg-slate-800 active:scale-95 border border-slate-700/70 text-slate-200 flex items-center justify-center transition-all shrink-0">
+      <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+      </svg>
+    </button>
+
+    <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shadow-inner shrink-0" role="group" aria-label="Çalışma Modu">
+      <button id="btnModePlay" type="button"
+        class="px-2.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-current opacity-85"></span>
+        <span>Kontrol</span>
+      </button>
+      <button id="btnModeEdit" type="button"
+        class="px-2.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5">
+        <span class="w-1.5 h-1.5 rounded-full bg-current opacity-85"></span>
+        <span>Tasarım</span>
+      </button>
+    </div>
+
+    <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+      <button id="btnUndo" type="button" title="Geri Al (Ctrl+Z)" aria-label="Geri Al" disabled
+        class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-800/80 hover:bg-slate-700 active:scale-95 border border-slate-700/70 text-slate-200 flex items-center justify-center transition-all disabled:opacity-30 disabled:pointer-events-none">
+        <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M9 14L4 9l5-5" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M20 20v-7a4 4 0 00-4-4H4" />
+        </svg>
+      </button>
+
+      <button id="btnRedo" type="button" title="İleri Al (Ctrl+Y)" aria-label="İleri Al" disabled
+        class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-800/80 hover:bg-slate-700 active:scale-95 border border-slate-700/70 text-slate-200 flex items-center justify-center transition-all disabled:opacity-30 disabled:pointer-events-none">
+        <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2.1" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M15 14l5-5-5-5" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 20v-7a4 4 0 014-4h12" />
+        </svg>
+      </button>
+      <button id="btnScrollLock" type="button" title="Ekran Kaydırma Kilidi" aria-label="Ekran Kaydırma Kilidi"
+        class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-800/80 hover:bg-slate-700 active:scale-95 border border-slate-700/70 text-slate-200 flex items-center justify-center transition-all">
+        <!-- Kapalı Kilit (Varsayılan) -->
+        <svg id="iconLockClosed" class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0110 0v4"></path>
+        </svg>
+        <!-- Açık Kilit -->
+        <svg id="iconLockOpen" class="hidden w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 019.9-1"></path>
+        </svg>
+      </button>
+
+      <button id="btnClearAll" type="button" title="Tümünü Sil" aria-label="Tümünü Sil"
+        class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 active:scale-95 border border-rose-500/30 text-rose-400 flex items-center justify-center transition-all disabled:opacity-30 disabled:pointer-events-none">
+        <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+        </svg>
+      </button>
+
+      <button id="btnOpenHwModal" type="button" title="Donanım Bağlantısı (SIM / Bluetooth)" aria-label="Donanım Bağlantısı"
+        class="h-9 sm:h-10 px-2 sm:px-2.5 rounded-xl bg-slate-800/85 hover:bg-slate-800 active:scale-95 border border-slate-700/80 text-slate-200 flex items-center gap-1.5 transition-all shrink-0">
+        <span id="hwStatusDot" class="w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0 transition-colors"></span>
+        <span id="hwStatusLabel" class="text-[11px] font-mono font-semibold text-slate-300">SIM</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- ETKİLEŞİMLİ KUMANDA ÇALIŞMA ALANI (CANVAS) -->
+  <main id="workspace" class="flex-1 relative overflow-hidden canvas-bg">
+    <div id="canvasStage" class"canvas-grid-visible"></div>
+    <div id="emptyState" class="hidden absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+      <div class="w-14 h-14 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-center mb-3 text-slate-500 shadow-lg">
+        <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+        </svg>
+      </div>
+      <p class="text-sm font-semibold text-slate-300">Çalışma Alanı Boş</p>
+      <p class="text-xs text-slate-500 mt-1 max-w-xs">
+        <strong>Tasarım</strong> moduna geçip sağ alttaki <strong>+</strong> butonuyla yeni kontrol ekleyebilir veya menüden kayıtlı bir şablon yükleyebilirsin.
+      </p>
+    </div>
+
+    <button id="fabAddControl" type="button" title="Yeni Kontrol Ekle" aria-label="Yeni Kontrol Ekle"
+      class="hidden absolute right-4 bottom-4 z-30 w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 active:scale-90 text-white shadow-xl shadow-cyan-500/30 border border-cyan-300/30 flex items-center justify-center transition-all">
+      <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+      </svg>
+    </button>
+  </main>
+
+  <!-- ALT ÇİFT YÖNLÜ SERİ MONİTÖR PANELİ -->
+  <section id="serialPanel" class="shrink-0 h-28 bg-slate-950 border-t border-slate-800 flex flex-col transition-all duration-200 z-20">
+    <div class="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800/80 flex items-center justify-between gap-2">
+      <div class="flex items-center gap-2 min-w-0">
+        <span id="serialModePulse" class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
+        <span class="text-[11px] font-mono font-semibold text-slate-300 tracking-wider uppercase truncate">Seri Monitör</span>
+        <span id="serialTargetBadge" class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300 shrink-0">SIM</span>
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <button id="btnToggleSerialSize" type="button" title="Büyüt / Küçült" aria-label="Seri Monitör Boyutu"
+          class="w-7 h-7 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition-colors">
+          <svg id="iconSerialChevron" class="w-3.5 h-3.5 transition-transform" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7" />
+          </svg>
+        </button>
+        <button id="btnClearSerial" type="button" title="Logları Temizle" aria-label="Seri Monitörü Temizle"
+          class="w-7 h-7 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 flex items-center justify-center transition-colors">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div id="serialLog" class="flex-1 overflow-y-auto thin-scroll px-3 py-1.5 font-mono text-[11px] sm:text-xs space-y-1"></div>
+
+    <form id="rawSerialForm" class="hidden shrink-0 px-2.5 py-2 bg-slate-900/90 border-t border-slate-800 flex items-center gap-2">
+      <input id="inputRawSerial" type="text" autocomplete="off" placeholder="Komut gönder (örn: i, KEY:SPACE, MEDIA:VOL_UP)..."
+        class="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700/80 font-mono text-xs text-cyan-300 placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
+      <button type="submit"
+        class="px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white text-xs font-semibold transition-all shrink-0">
+        Gönder
+      </button>
+    </form>
+  </section>
+
+  <!-- SOLDAN AÇILAN MENÜ ÇEKMECESİ (SLIDE-OUT DRAWER) -->
+  <div id="drawerContainer" class="fixed inset-0 z-50 pointer-events-none">
+    <div id="drawerBackdrop" class="absolute inset-0 bg-black/70 backdrop-blur-xs opacity-0 pointer-events-none"></div>
+
+    <aside id="drawerPanel" class="absolute top-0 left-0 bottom-0 w-[86vw] max-w-[340px] bg-slate-900 border-r border-slate-800 shadow-2xl -translate-x-full pointer-events-auto flex flex-col">
+      <div class="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between bg-slate-950/60 shrink-0">
+        <div class="flex items-center gap-2.5">
+          <div class="w-10 h-10 rounded-xl bg-[#0b1120] border border-cyan-500/35 flex items-center justify-center shadow-lg shadow-cyan-500/20 shrink-0">
+            <svg class="w-7 h-7" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <defs>
+                <linearGradient id="leistickGrad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#22d3ee" />
+                  <stop offset="100%" stop-color="#6366f1" />
+                </linearGradient>
+              </defs>
+              <path d="M22 14C27.5 9.5 36.5 9.5 42 14" stroke="#22d3ee" stroke-width="3" stroke-linecap="round" opacity="0.9" />
+              <path d="M16 9.5C24.8 2.8 39.2 2.8 48 9.5" stroke="#6366f1" stroke-width="2.5" stroke-linecap="round" opacity="0.65" />
+              <circle cx="32" cy="37" r="19" fill="#0f172a" stroke="url(#leistickGrad)" stroke-width="3.2" />
+              <circle cx="32" cy="22.5" r="1.7" fill="#22d3ee" />
+              <circle cx="32" cy="51.5" r="1.7" fill="#6366f1" />
+              <circle cx="17.5" cy="37" r="1.7" fill="#38bdf8" />
+              <circle cx="46.5" cy="37" r="1.7" fill="#818cf8" />
+              <circle cx="32" cy="37" r="9.5" fill="url(#leistickGrad)" />
+              <circle cx="32" cy="37" r="5" fill="#0b1120" opacity="0.85" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-sm font-bold text-white tracking-tight leading-tight">LeiStick</h1>
+            <p class="text-[11px] text-cyan-400 font-medium">Modüler Kumanda Stüdyosu</p>
+          </div>
+        </div>
+        <button id="btnCloseDrawer" type="button" aria-label="Menüyü Kapat"
+          class="w-8 h-8 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition-colors">
+          ✕
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto thin-scroll p-4 space-y-6">
+
+        <!-- 1. DONANIM & ARDUINO KOD ÜRETİCİ -->
+        <section class="space-y-2">
+          <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8.111 16.404a5.5 5.5 0 017.778 0M12 20h.01m-7.08-7.071c3.904-3.905 10.236-3.905 14.14 0M1.394 9.393c5.857-5.857 15.355-5.857 21.213 0" />
+            </svg>
+            <span>Donanım &amp; Kod</span>
+          </div>
+          <div class="grid grid-cols-1 gap-2">
+            <button id="btnDrawerOpenHw" type="button"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-left text-xs font-medium text-slate-200 flex items-center justify-between transition-colors">
+              <span>Donanım Bağlantısı (Bluetooth)</span>
+              <span id="drawerHwBadge" class="px-1.5 py-0.5 rounded bg-slate-900/80 font-mono text-[10px] text-slate-300">SIM</span>
+            </button>
+            <button id="btnDrawerOpenCodeGen" type="button"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 text-left text-xs font-medium text-emerald-300 flex items-center justify-between transition-colors">
+              <span>Arduino / ESP32 Kod Üretici</span>
+              <span class="font-mono text-[10px] text-emerald-400">.ino</span>
+            </button>
+          </div>
+        </section>
+
+        <!-- 2. ŞABLONLAR -->
+        <section class="space-y-2.5 pt-2 border-t border-slate-800">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-cyan-400">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4" />
+              </svg>
+              <span>Şablonlar</span>
+            </div>
+            <span id="templateCountBadge" class="px-2 py-0.5 rounded-full bg-slate-800 text-[10px] font-mono text-slate-300">0</span>
+          </div>
+
+          <form id="saveTemplateForm" class="flex items-center gap-1.5">
+            <input id="inputTemplateName" type="text" required maxlength="28" placeholder="Yeni şablon adı..."
+              class="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
+            <button type="submit"
+              class="px-3 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white text-xs font-semibold shrink-0 transition-all">
+              Kaydet
+            </button>
+          </form>
+
+          <div id="templateList" class="space-y-2"></div>
+        </section>
+
+        <!-- HID KUMANDA ŞABLONLARI -->
+        <section class="space-y-2 pt-2 border-t border-slate-800">
+          <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-400">
+            <span>HID Kumanda Şablonları</span>
+          </div>
+          <p class="text-[10px] text-slate-400 leading-relaxed">
+            Bilgisayar, TV veya telefonu kumanda etmek için hazır düzenler. Kullanmak için Donanım &gt; Bluetooth &gt; Kumanda (HID) modunu seçin.
+          </p>
+          <div id="hidPresetList" class="grid grid-cols-1 gap-2"></div>
+        </section>
+
+        <!-- 3. JSON İŞLEMLERİ -->
+        <section class="space-y-2 pt-2 border-t border-slate-800">
+          <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-violet-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+            </svg>
+            <span>JSON İşlemleri</span>
+          </div>
+          <button id="btnOpenJsonModal" type="button"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700/70 text-left text-xs font-medium text-slate-200 flex items-center justify-between transition-colors">
+            <span>JSON Dışa / İçe Aktar</span>
+            <span class="font-mono text-[10px] text-violet-400">{ }</span>
+          </button>
+        </section>
+
+        <!-- 4. AYARLAR -->
+        <section class="space-y-2.5 pt-2 border-t border-slate-800">
+          <div class="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-400">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            <span>Ayarlar</span>
+          </div>
+
+          <div class="space-y-2">
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 cursor-pointer">
+              <span class="text-xs text-slate-200">Izgaraya Yapıştır</span>
+              <input id="settingSnapGrid" type="checkbox" class="sr-only peer" />
+              <div class="w-9 h-5 bg-slate-700 peer-checked:bg-cyan-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+            </label>
+
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 cursor-pointer">
+              <span class="text-xs text-slate-200">Izgara Görünümü</span>
+              <input id="settingShowGrid" type="checkbox" class="sr-only peer" />
+              <div class="w-9 h-5 bg-slate-700 peer-checked:bg-cyan-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+            </label>
+
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 cursor-pointer">
+              <span class="text-xs text-slate-200">Dokunsal Titreşim</span>
+              <input id="settingHaptic" type="checkbox" class="sr-only peer" />
+              <div class="w-9 h-5 bg-slate-700 peer-checked:bg-cyan-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+            </label>
+
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 cursor-pointer">
+              <span class="text-xs text-slate-200">Seri Monitör</span>
+              <input id="settingShowSerial" type="checkbox" class="sr-only peer" />
+              <div class="w-9 h-5 bg-slate-700 peer-checked:bg-cyan-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+            </label>
+
+            <button id="btnResetDemo" type="button"
+              class="w-full px-3.5 py-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-left text-xs font-medium text-amber-300 flex items-center justify-between transition-colors">
+              <span>Demoya Sıfırla</span>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+            </button>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- DONANIM BAĞLANTISI MODALI (SIM / BLUETOOTH) -->
+  <div id="hwModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="text-base font-bold text-white">Donanım Bağlantısı</h2>
+          <p class="text-[11px] text-slate-400">Simülasyon, Seri (SPP) veya Kumanda (HID)</p>
+        </div>
+        <button id="btnCloseHwModal" type="button" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+          ✕
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 overflow-y-auto thin-scroll">
+        <div class="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+          <button type="button" data-hw-tab="sim" class="hw-tab-btn py-2 px-2 rounded-lg text-xs font-semibold transition-all">Simülasyon</button>
+          <button type="button" data-hw-tab="bt" class="hw-tab-btn py-2 px-2 rounded-lg text-xs font-semibold transition-all">Bluetooth</button>
+        </div>
+
+        <div id="lineEndingWrap" class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950/80 border border-slate-800">
+          <div>
+            <div class="text-xs font-semibold text-slate-200">Satır Sonu (Line Ending)</div>
+            <div class="text-[10px] text-slate-400">Seri (SPP) komutlarının sonuna eklenecek karakter</div>
+          </div>
+          <select id="selectLineEnding"
+            class="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-cyan-300 focus:outline-none focus:border-cyan-500">
+            <option value="none">Yok</option>
+            <option value="lf">\n (LF)</option>
+            <option value="crlf">\r\n (CRLF)</option>
+          </select>
+        </div>
+
+        <!-- PANEL 1: SİMÜLASYON -->
+        <div id="hwPanelSim" class="space-y-3 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
+          <div class="flex items-center gap-2.5">
+            <span class="w-3 h-3 rounded-full bg-slate-400 shrink-0"></span>
+            <div class="text-xs font-bold text-slate-200">Çevrimdışı Simülasyon Modu</div>
+          </div>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            Fiziksel cihaz bağlı olmasa bile tüm butonları, 360° joyistiği ve öncelik kurallarını alttaki <strong>Seri Monitör</strong> üzerinden canlı test edebilirsin.
+          </p>
+          <button id="btnSwitchToSim" type="button"
+            class="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-white transition-all">
+            Simülasyon Moduna Geç
+          </button>
+        </div>
+
+        <!-- PANEL 2: BLUETOOTH (SERİ SPP / KUMANDA HID) -->
+        <div id="hwPanelBt" class="hidden space-y-3 p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800">
+          <div id="btCompatWarning" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+            <strong>Bluetooth yalnızca Android uygulamasında çalışır.</strong> Tarayıcıda yalnızca Simülasyon modu kullanılabilir.
+          </div>
+
+          <div id="btPermWarning" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+            <strong>Bluetooth izni gerekli.</strong> <strong>Yenile</strong>'ye dokunup çıkan "Yakındaki cihazlar" iznini verin.
+          </div>
+
+          <div id="btModeSwitch" class="grid grid-cols-2 gap-1.5 bg-slate-900 p-1 rounded-xl border border-slate-800">
+            <button type="button" data-bt-mode="serial" class="bt-mode-btn py-2 px-2 rounded-lg text-[11px] font-semibold transition-all">Seri (Arduino / ESP32)</button>
+            <button type="button" data-bt-mode="hid" class="bt-mode-btn py-2 px-2 rounded-lg text-[11px] font-semibold transition-all">Kumanda (HID)</button>
+          </div>
+
+          <div id="btHidUnsupported" class="hidden p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+            <strong>Bu cihazda HID kumanda kullanılamıyor.</strong> Android 9 veya üzeri gerekir.
+          </div>
+
+          <div id="btHidInfo" class="hidden space-y-2 p-3 rounded-xl bg-violet-500/10 border border-violet-500/30 text-[11px] text-violet-100 leading-relaxed">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-semibold">HID servisi</span>
+              <span id="btHidReady" class="font-mono font-semibold text-amber-400">Hazırlanıyor...</span>
+            </div>
+            <p>
+              Telefon bir <strong>klavye ve medya kumandası</strong> gibi davranır. PC veya TV'de Bluetooth'tan yeni cihaz ekleyip telefonu seçin (daha önce eşleştiyse unutup yeniden eşleştirin). Ardından aşağıdan cihazı seçip <strong>Bağlan</strong>'a dokunun.
+            </p>
+            <button id="btnBtOpenSettings" type="button"
+              class="w-full py-2 rounded-lg bg-violet-600/80 hover:bg-violet-500 text-white text-[11px] font-semibold transition-colors">
+              Telefonun Bluetooth Ayarlarını Aç
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-slate-300">Durum</span>
+            <span id="btDeviceStatus" class="text-xs font-mono text-slate-400 truncate">Bağlı değil</span>
+          </div>
+
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label for="selectBtDevice" class="block text-[11px] font-semibold text-slate-300">Eşleşmiş Cihaz</label>
+              <button id="btnBtRefresh" type="button"
+                class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-semibold text-slate-200 transition-colors disabled:opacity-40">
+                Yenile
+              </button>
+            </div>
+            <select id="selectBtDevice"
+              class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-sky-500 disabled:opacity-50">
+              <option value="">Eşleşmiş cihaz bulunamadı</option>
+            </select>
+          </div>
+
+          <p id="btSerialNote" class="text-[10px] text-slate-400 leading-relaxed">
+            Cihazı önce telefonun <strong>Bluetooth ayarlarından eşleştirin</strong> (HC-05 için PIN genelde 1234 veya 0000). Klasik Bluetooth (SPP) kullanılır: HC-05, HC-06 ve klasik ESP32 çalışır. <strong>BLE modülleri (HM-10, ESP32 BLE) desteklenmez.</strong>
+          </p>
+
+          <button id="btnBtConnectToggle" type="button"
+            class="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-[0.99] text-white text-xs font-semibold shadow-lg shadow-sky-600/20 transition-all disabled:opacity-40">
+            Bağlan
+          </button>
+        </div>
+
+        <button id="btnHwOpenCodeGen" type="button"
+          class="w-full py-2.5 px-3.5 rounded-xl bg-slate-800/80 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-emerald-300 flex items-center justify-between transition-colors">
+          <span>Mevcut Butonlar İçin Arduino / ESP32 Kodu Üret</span>
+          <span class="font-mono text-[11px]">C++ →</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DİNAMİK ARDUINO / ESP32 KOD ÜRETİCİ MODALI -->
+  <div id="codeGenModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between shrink-0">
+        <div>
+          <h2 class="text-base font-bold text-white">Arduino / ESP32 Kod Üretici</h2>
+          <p class="text-[11px] text-slate-400">Ekrandaki mevcut butonlarına göre dinamik üretildi</p>
+        </div>
+        <button id="btnCloseCodeGenModal" type="button" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+          ✕
+        </button>
+      </div>
+
+      <div class="px-5 pt-3 pb-3 flex gap-2 border-b border-slate-800 shrink-0">
+        <button id="tabCodeArduino" type="button" class="flex-1 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white transition-all">
+          Arduino (HC-05 / HC-06)
+        </button>
+        <button id="tabCodeEsp32" type="button" class="flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 hover:text-white transition-all">
+          ESP32 (Bluetooth Klasik)
+        </button>
+      </div>
+
+      <div class="p-4 flex-1 flex flex-col gap-3 min-h-0">
+        <textarea id="codeGenOutput" readonly spellcheck="false"
+          class="w-full flex-1 min-h-[260px] sm:min-h-[320px] p-3.5 rounded-xl bg-slate-950 border border-slate-800 font-mono text-[11px] sm:text-xs text-emerald-300 leading-relaxed resize-none focus:outline-none thin-scroll"></textarea>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btnCopyGeneratedCode" type="button"
+            class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white text-xs font-semibold shadow-lg shadow-emerald-600/20 transition-all">
+            Kodu Kopyala
+          </button>
+          <button id="btnDownloadIno" type="button"
+            class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition-all">
+            Kaydet (.ino)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- KONTROL EKLE / DÜZENLE MODALI -->
+  <div id="editModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between shrink-0">
+        <h2 id="editModalTitle" class="text-base font-bold text-white">Yeni Kontrol Ekle</h2>
+        <button id="btnCloseEditModal" type="button" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+          ✕
+        </button>
+      </div>
+
+      <form id="controlForm" class="p-5 space-y-4 overflow-y-auto thin-scroll">
+        <input type="hidden" id="fieldId" />
+
+        <div>
+          <label for="fieldLabel" class="block text-xs font-semibold text-slate-300 mb-1.5">Kontrol İsmi</label>
+          <input id="fieldLabel" type="text" required maxlength="22" placeholder="Örn: Yön Joyistiği, Ses +, Kısa Far"
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-300 mb-1.5">Kontrol Tipi</label>
+          <div class="grid grid-cols-2 gap-2">
+            <label class="cursor-pointer">
+              <input type="radio" name="controlType" value="joystick" class="peer sr-only" />
+              <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center transition-all">
+                <div class="text-xs font-semibold text-white">360° Joyistik</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">PS Analog · 4 Yön</div>
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="controlType" value="toggle" class="peer sr-only" />
+              <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center transition-all">
+                <div class="text-xs font-semibold text-white">Anahtar</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Aç / Kapa</div>
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="controlType" value="momentary" class="peer sr-only" checked />
+              <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center transition-all">
+                <div class="text-xs font-semibold text-white">Anlık</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Basılı Tut / Tek Tık</div>
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="controlType" value="slider" class="peer sr-only" />
+              <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center transition-all">
+                <div class="text-xs font-semibold text-white">Kaydırıcı</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">Dikey / Yatay</div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div id="sliderOptionsWrap" class="hidden space-y-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+          <div class="grid grid-cols-2 gap-2">
+            <label class="cursor-pointer">
+              <input type="radio" name="sliderOrientation" value="vertical" class="peer sr-only" checked />
+              <div class="py-2 px-3 rounded-lg bg-slate-900 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center text-xs font-semibold text-slate-200 transition-all">
+                ↕ Dikey
+              </div>
+            </label>
+            <label class="cursor-pointer">
+              <input type="radio" name="sliderOrientation" value="horizontal" class="peer sr-only" />
+              <div class="py-2 px-3 rounded-lg bg-slate-900 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center text-xs font-semibold text-slate-200 transition-all">
+                ↔ Yatay
+              </div>
+            </label>
+          </div>
+          <label class="flex items-center justify-between cursor-pointer pt-1">
+            <span class="text-xs text-slate-300">Bırakınca Merkeze Dön (Yaylı)</span>
+            <input id="fieldSpringReturn" type="checkbox" checked class="sr-only peer" />
+            <div class="w-9 h-5 bg-slate-700 peer-checked:bg-cyan-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Boyut</label>
+            <div class="grid grid-cols-3 gap-1.5">
+              <label class="cursor-pointer">
+                <input type="radio" name="controlSize" value="sm" class="peer sr-only" />
+                <div class="py-1.5 rounded-lg bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center text-[11px] font-semibold text-slate-300">Küçük</div>
+              </label>
+              <label class="cursor-pointer">
+                <input type="radio" name="controlSize" value="md" class="peer sr-only" checked />
+                <div class="py-1.5 rounded-lg bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center text-[11px] font-semibold text-slate-300">Orta</div>
+              </label>
+              <label class="cursor-pointer">
+                <input type="radio" name="controlSize" value="lg" class="peer sr-only" />
+                <div class="py-1.5 rounded-lg bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center text-[11px] font-semibold text-slate-300">Büyük</div>
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Renk Teması</label>
+            <div id="colorPicker" class="flex items-center gap-2 pt-0.5 flex-wrap"></div>
+          </div>
+        </div>
+
+        <!-- Standart Komutlar -->
+        <div id="standardCmdsWrap" class="space-y-3 pt-2 border-t border-slate-800">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label id="labelCmdOn" for="fieldCmdOn" class="block text-xs font-semibold text-slate-300 mb-1">Basılınca</label>
+              <input id="fieldCmdOn" type="text" maxlength="24" placeholder="Örn: i veya MEDIA:VOL_UP"
+                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-emerald-400 focus:outline-none focus:border-cyan-500" />
+            </div>
+            <div>
+              <label id="labelCmdOff" for="fieldCmdOff" class="block text-xs font-semibold text-slate-300 mb-1">Bırakılınca</label>
+              <input id="fieldCmdOff" type="text" maxlength="24" placeholder="Boş bırakılabilir"
+                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-amber-400 focus:outline-none focus:border-cyan-500" />
+            </div>
+          </div>
+
+          <div id="wrapCmdCenter" class="hidden">
+            <label for="fieldCmdCenter" class="block text-xs font-semibold text-slate-300 mb-1">Merkez (Dur) Komutu</label>
+            <input id="fieldCmdCenter" type="text" maxlength="24" placeholder="Örn: 0"
+              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-cyan-400 focus:outline-none focus:border-cyan-500" />
+          </div>
+
+          <p class="text-[10px] text-slate-400 leading-relaxed">
+            HID modu ipucu: <span class="font-mono text-violet-300">KEY:SPACE</span>, <span class="font-mono text-violet-300">KEY:CTRL+C</span>, <span class="font-mono text-violet-300">MEDIA:VOL_UP</span>, <span class="font-mono text-violet-300">MEDIA:PLAY_PAUSE</span> yazabilirsin.
+          </p>
+        </div>
+
+        <!-- 360° Joyistik Komutları -->
+        <div id="joystickCmdsWrap" class="hidden space-y-2.5 pt-2 border-t border-slate-800">
+          <div class="text-[11px] font-semibold text-cyan-400 uppercase tracking-wider">Joyistik Yön Komutları</div>
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label for="fieldCmdUp" class="block text-[11px] font-semibold text-slate-300 mb-1">▲ Yukarı</label>
+              <input id="fieldCmdUp" type="text" maxlength="24" placeholder="i veya KEY:UP"
+                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-emerald-400 focus:outline-none focus:border-cyan-500" />
+            </div>
+            <div>
+              <label for="fieldCmdDown" class="block text-[11px] font-semibold text-slate-300 mb-1">▼ Aşağı</label>
+              <input id="fieldCmdDown" type="text" maxlength="24" placeholder="g veya KEY:DOWN"
+                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-amber-400 focus:outline-none focus:border-cyan-500" />
+            </div>
+            <div>
+              <label for="fieldCmdLeft" class="block text-[11px] font-semibold text-slate-300 mb-1">◀ Sol</label>
+              <input id="fieldCmdLeft" type="text" maxlength="24" placeholder="a veya KEY:LEFT"
+                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-sky-400 focus:outline-none focus:border-cyan-500" />
+            </div>
+            <div>
+              <label for="fieldCmdRight" class="block text-[11px] font-semibold text-slate-300 mb-1">▶ Sağ</label>
+              <input id="fieldCmdRight" type="text" maxlength="24" placeholder="d veya KEY:RIGHT"
+                class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-violet-400 focus:outline-none focus:border-cyan-500" />
+            </div>
+          </div>
+          <div>
+            <label for="fieldCmdJoyStop" class="block text-[11px] font-semibold text-slate-300 mb-1">● Merkez / Dur Komutu</label>
+            <input id="fieldCmdJoyStop" type="text" maxlength="24" placeholder="0 (veya HID basılı tutmada KEYUP:ALL)"
+              class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-cyan-400 focus:outline-none focus:border-cyan-500" />
+          </div>
+        </div>
+
+        <!-- Akıllı Kurallar -->
+        <div class="space-y-3 pt-3 border-t border-slate-800">
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded-md bg-violet-500/20 border border-violet-500/30 text-[10px] font-bold text-violet-300 uppercase tracking-wider">Kurallar</span>
+            <span class="text-xs font-bold text-slate-200">Akıllı Kurallar</span>
+          </div>
+
+          <div id="masterToggleOption" class="hidden">
+            <label class="flex items-center justify-between p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 cursor-pointer">
+              <div>
+                <div class="text-xs font-semibold text-slate-200">Ana Şalter Ol</div>
+                <div class="text-[10px] text-slate-400">Kapandığında bağlı kontroller kilitlenir ve kapanır.</div>
+              </div>
+              <input id="fieldIsMaster" type="checkbox" class="sr-only peer" />
+              <div class="w-9 h-5 bg-slate-700 peer-checked:bg-violet-500 rounded-full relative transition-colors shrink-0 ml-2 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+            </label>
+          </div>
+
+          <div>
+            <label for="fieldMasterId" class="block text-xs font-semibold text-slate-300 mb-1">Ana Şaltere Bağlı</label>
+            <select id="fieldMasterId"
+              class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-violet-500">
+              <option value="">Yok (Bağımsız Çalışır)</option>
+            </select>
+          </div>
+
+          <div id="groupPriorityWrap" class="hidden space-y-2.5 p-3 rounded-xl bg-slate-950/70 border border-slate-800">
+            <div class="grid grid-cols-3 gap-2.5">
+              <div class="col-span-2">
+                <label for="fieldGroupName" class="block text-[11px] font-semibold text-slate-300 mb-1">Grup Adı</label>
+                <input id="fieldGroupName" type="text" maxlength="18" placeholder="Örn: Farlar"
+                  class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-violet-500" />
+              </div>
+              <div>
+                <label for="fieldPriority" class="block text-[11px] font-semibold text-slate-300 mb-1">Öncelik</label>
+                <input id="fieldPriority" type="number" min="1" max="99" value="1"
+                  class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs font-mono text-violet-300 focus:outline-none focus:border-violet-500" />
+              </div>
+            </div>
+            <p class="text-[10px] text-slate-400 leading-relaxed">
+              Yüksek sayı = yüksek öncelik. Eşit öncelikte biri açılınca diğeri kapanır; yüksek öncelikli aktifse düşük öncelikli engellenir.
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 pt-2">
+          <button id="btnDeleteControl" type="button" class="hidden px-4 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-sm font-semibold transition-all">
+            Sil
+          </button>
+          <button type="submit" class="flex-1 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 active:scale-[0.99] text-white text-sm font-semibold shadow-lg shadow-cyan-600/20 transition-all">
+            Kaydet
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- JSON DIŞA / İÇE AKTAR MODALI -->
+  <div id="jsonModal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-slate-900 border border-slate-800 w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl shadow-2xl max-h-[88dvh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-bold text-white">JSON İşlemleri</h2>
+          <p class="text-[11px] text-slate-400">Kumanda düzenini ve kurallarını paylaş veya içe aktar</p>
+        </div>
+        <button id="btnCloseJsonModal" type="button" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-400 hover:text-white flex items-center justify-center">
+          ✕
+        </button>
+      </div>
+
+      <div class="px-5 pt-3 flex gap-2 border-b border-slate-800 pb-3">
+        <button id="tabJsonExport" type="button" class="flex-1 py-2 rounded-xl text-xs font-semibold bg-violet-600 text-white transition-all">
+          Dışa Aktar
+        </button>
+        <button id="tabJsonImport" type="button" class="flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 hover:text-white transition-all">
+          İçe Aktar
+        </button>
+      </div>
+
+      <div id="panelJsonExport" class="p-4 flex flex-col gap-3">
+        <textarea id="jsonExportOutput" readonly
+          class="w-full h-56 p-3 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs text-emerald-300 resize-none focus:outline-none thin-scroll"></textarea>
+        <div class="flex items-center gap-2">
+          <button id="btnCopyJson" type="button" class="flex-1 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-all">
+            Kopyala
+          </button>
+          <button id="btnDownloadJson" type="button" class="flex-1 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition-all">
+            Kaydet (.json)
+          </button>
+        </div>
+      </div>
+
+      <div id="panelJsonImport" class="hidden p-4 flex flex-col gap-3">
+        <textarea id="jsonImportInput" placeholder='[{"id": "...", "type": "joystick", "label": "Yön Joyistiği", ...}]'
+          class="w-full h-56 p-3 rounded-xl bg-slate-950 border border-slate-700 font-mono text-xs text-cyan-300 placeholder-slate-600 resize-none focus:outline-none focus:border-violet-500 thin-scroll"></textarea>
+        <button id="btnApplyJsonImport" type="button" class="w-full py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold transition-all">
+          JSON Yükle
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- GENEL ONAY MODALI -->
+  <div id="confirmModal" class="hidden fixed inset-0 z-[60] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 w-full max-w-sm rounded-2xl shadow-2xl p-5 space-y-4">
+      <div class="flex items-start gap-3">
+        <div class="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+        </div>
+        <div>
+          <h3 id="confirmModalTitle" class="text-sm font-bold text-white">Onay Gerekiyor</h3>
+          <p id="confirmModalMessage" class="text-xs text-slate-400 mt-1 leading-relaxed"></p>
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button id="btnConfirmCancel" type="button" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition-colors">
+          Vazgeç
+        </button>
+        <button id="btnConfirmOk" type="button" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold shadow-lg shadow-rose-600/20 transition-colors">
+          Evet, Sil
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BİLDİRİM (TOAST) -->
+  <div id="toast" class="pointer-events-none fixed top-16 left-1/2 -translate-x-1/2 z-[70] px-4 py-2 rounded-xl bg-slate-800/95 border border-slate-700 text-xs font-semibold text-white shadow-2xl opacity-0 transition-opacity duration-200 max-w-[92vw] text-center">
+    Bildirim
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const KEYS = {
+        CONTROLS: 'leistick_state_v1',
+        TEMPLATES: 'leistick_templates_v1',
+        SETTINGS: 'leistick_settings_v1',
+      };
+
+      const GRID_SIZE = 16;
+      const MAX_HISTORY = 50;
+
+      const nativeBT = (typeof window.AndroidBT !== 'undefined' && window.AndroidBT) ? window.AndroidBT : null;
+
+      const COLOR_THEMES = {
+        cyan:    { name: 'Camgöbeği', bg: 'bg-cyan-500',    soft: 'bg-cyan-500/15',    border: 'border-cyan-500/60',    text: 'text-cyan-400',    glow: 'shadow-[0_0_22px_rgba(6,182,212,0.48)]',    swatch: '#06b6d4', hex: '#22d3ee' },
+        emerald: { name: 'Zümrüt',    bg: 'bg-emerald-500', soft: 'bg-emerald-500/15', border: 'border-emerald-500/60', text: 'text-emerald-400', glow: 'shadow-[0_0_22px_rgba(16,185,129,0.48)]',   swatch: '#10b981', hex: '#34d399' },
+        amber:   { name: 'Kehribar',  bg: 'bg-amber-500',   soft: 'bg-amber-500/15',   border: 'border-amber-500/60',   text: 'text-amber-400',   glow: 'shadow-[0_0_22px_rgba(245,158,11,0.48)]',   swatch: '#f59e0b', hex: '#fbbf24' },
+        rose:    { name: 'Kırmızı',   bg: 'bg-rose-500',    soft: 'bg-rose-500/15',    border: 'border-rose-500/60',    text: 'text-rose-400',    glow: 'shadow-[0_0_22px_rgba(244,63,94,0.48)]',    swatch: '#f43f5e', hex: '#fb7185' },
+        violet:  { name: 'Mor',       bg: 'bg-violet-500',  soft: 'bg-violet-500/15',  border: 'border-violet-500/60',  text: 'text-violet-400',  glow: 'shadow-[0_0_22px_rgba(139,92,246,0.48)]',   swatch: '#8b5cf6', hex: '#a78bfa' },
+        slate:   { name: 'Gri',       bg: 'bg-slate-500',   soft: 'bg-slate-500/15',   border: 'border-slate-500/60',   text: 'text-slate-300',   glow: 'shadow-[0_0_18px_rgba(148,163,184,0.35)]', swatch: '#64748b', hex: '#94a3b8' },
+      };
+
+      const SIZE_DIMENSIONS = {
+        button: {
+          sm: { w: 120, h: 78 },
+          md: { w: 144, h: 90 },
+          lg: { w: 172, h: 108 },
+        },
+        sliderVertical: {
+          sm: { w: 96,  h: 176 },
+          md: { w: 112, h: 208 },
+          lg: { w: 128, h: 248 },
+        },
+        sliderHorizontal: {
+          sm: { w: 176, h: 96 },
+          md: { w: 208, h: 112 },
+          lg: { w: 248, h: 128 },
+        },
+        joystick: {
+          sm: { w: 132, h: 152, well: 104, cap: 46 },
+          md: { w: 152, h: 174, well: 122, cap: 54 },
+          lg: { w: 168, h: 192, well: 138, cap: 62 },
+        },
+      };
+
+      function getDefaultDemoControls() {
+        return [
+          {
+            id: 'ctrl_master_kontak', type: 'toggle', label: 'Kontak', color: 'emerald', size: 'md',
+            x: 16, y: 16, cmdOn: 'K', cmdOff: 'k', state: true, isMaster: true, masterId: '', groupName: '', priority: 1,
+          },
+          {
+            id: 'ctrl_joy_yon', type: 'joystick', label: 'Yön Joyistiği', color: 'cyan', size: 'lg',
+            x: 16, y: 120, cmdUp: 'i', cmdDown: 'g', cmdLeft: 'a', cmdRight: 'd', cmdCenter: '0', masterId: 'ctrl_master_kontak',
+          },
+          {
+            id: 'ctrl_toggle_kisa_far', type: 'toggle', label: 'Kısa Far', color: 'amber', size: 'md',
+            x: 192, y: 16, cmdOn: 'F', cmdOff: 'f', state: false, isMaster: false, masterId: 'ctrl_master_kontak', groupName: 'Farlar', priority: 2,
+          },
+          {
+            id: 'ctrl_toggle_uzun_far', type: 'toggle', label: 'Uzun Far', color: 'violet', size: 'md',
+            x: 192, y: 118, cmdOn: 'U', cmdOff: 'u', state: false, isMaster: false, masterId: 'ctrl_master_kontak', groupName: 'Farlar', priority: 1,
+          },
+          {
+            id: 'ctrl_momentary_korna', type: 'momentary', label: 'Korna', color: 'rose', size: 'md',
+            x: 192, y: 220, cmdOn: 'H', cmdOff: 'h', state: false, masterId: 'ctrl_master_kontak',
+          },
+        ];
+      }
+
+      const HID_PRESETS = [
+        {
+          id: 'hid_tv_media',
+          name: 'TV & Medya Kumandası',
+          desc: 'Ses, oynat/duraklat, yön okları, OK ve Geri',
+          controls: [
+            { id: 'hid_m_play', type: 'momentary', label: 'Oynat / Duraklat', color: 'emerald', size: 'md', x: 16, y: 16, cmdOn: 'MEDIA:PLAY_PAUSE', cmdOff: '' },
+            { id: 'hid_m_mute', type: 'momentary', label: 'Sessiz', color: 'rose', size: 'sm', x: 176, y: 16, cmdOn: 'MEDIA:MUTE', cmdOff: '' },
+            { id: 'hid_m_volup', type: 'momentary', label: 'Ses +', color: 'cyan', size: 'sm', x: 16, y: 120, cmdOn: 'MEDIA:VOL_UP', cmdOff: '' },
+            { id: 'hid_m_voldn', type: 'momentary', label: 'Ses -', color: 'cyan', size: 'sm', x: 16, y: 208, cmdOn: 'MEDIA:VOL_DOWN', cmdOff: '' },
+            { id: 'hid_m_prev', type: 'momentary', label: 'Önceki', color: 'slate', size: 'sm', x: 16, y: 296, cmdOn: 'MEDIA:PREV', cmdOff: '' },
+            { id: 'hid_m_next', type: 'momentary', label: 'Sonraki', color: 'slate', size: 'sm', x: 152, y: 296, cmdOn: 'MEDIA:NEXT', cmdOff: '' },
+            { id: 'hid_m_joy', type: 'joystick', label: 'TV Yön', color: 'violet', size: 'md', x: 152, y: 112, cmdUp: 'KEY:UP', cmdDown: 'KEY:DOWN', cmdLeft: 'KEY:LEFT', cmdRight: 'KEY:RIGHT', cmdCenter: '' },
+            { id: 'hid_m_ok', type: 'momentary', label: 'OK / Enter', color: 'amber', size: 'sm', x: 16, y: 384, cmdOn: 'KEY:ENTER', cmdOff: '' },
+            { id: 'hid_m_back', type: 'momentary', label: 'Geri', color: 'slate', size: 'sm', x: 152, y: 384, cmdOn: 'MEDIA:BACK', cmdOff: '' },
+          ],
+        },
+        {
+          id: 'hid_presentation',
+          name: 'Sunum Kumandası (PPT)',
+          desc: 'Slayt geçişi, F5 başlat, ESC çıkış, Space',
+          controls: [
+            { id: 'hid_p_next', type: 'momentary', label: 'Sonraki Slayt ▶', color: 'emerald', size: 'lg', x: 16, y: 16, cmdOn: 'KEY:RIGHT', cmdOff: '' },
+            { id: 'hid_p_prev', type: 'momentary', label: '◀ Önceki Slayt', color: 'cyan', size: 'lg', x: 16, y: 136, cmdOn: 'KEY:LEFT', cmdOff: '' },
+            { id: 'hid_p_start', type: 'momentary', label: 'Başlat (F5)', color: 'violet', size: 'sm', x: 208, y: 16, cmdOn: 'KEY:F5', cmdOff: '' },
+            { id: 'hid_p_esc', type: 'momentary', label: 'Çıkış (ESC)', color: 'rose', size: 'sm', x: 208, y: 112, cmdOn: 'KEY:ESC', cmdOff: '' },
+            { id: 'hid_p_black', type: 'momentary', label: 'Ekran Karart (B)', color: 'amber', size: 'sm', x: 208, y: 208, cmdOn: 'KEY:B', cmdOff: '' },
+            { id: 'hid_p_space', type: 'momentary', label: 'Boşluk / Oynat', color: 'slate', size: 'md', x: 16, y: 256, cmdOn: 'KEY:SPACE', cmdOff: '' },
+          ],
+        },
+        {
+          id: 'hid_wasd',
+          name: 'PC Oyun (WASD + Aksiyon)',
+          desc: 'Basılı tutmalı WASD joyistik, Zıpla ve Koş',
+          controls: [
+            { id: 'hid_g_joy', type: 'joystick', label: 'WASD', color: 'cyan', size: 'lg', x: 16, y: 48, cmdUp: 'KEYDOWN:W', cmdDown: 'KEYDOWN:S', cmdLeft: 'KEYDOWN:A', cmdRight: 'KEYDOWN:D', cmdCenter: 'KEYUP:ALL' },
+            { id: 'hid_g_jump', type: 'momentary', label: 'Zıpla (Space)', color: 'emerald', size: 'md', x: 192, y: 32, cmdOn: 'KEYDOWN:SPACE', cmdOff: 'KEYUP:SPACE' },
+            { id: 'hid_g_use', type: 'momentary', label: 'Etkileşim (E)', color: 'amber', size: 'md', x: 192, y: 136, cmdOn: 'KEYDOWN:E', cmdOff: 'KEYUP:E' },
+            { id: 'hid_g_run', type: 'momentary', label: 'Koş (Shift)', color: 'violet', size: 'md', x: 192, y: 240, cmdOn: 'KEYDOWN:SHIFT', cmdOff: 'KEYUP:SHIFT' },
+          ],
+        },
+      ];
+
+      // Uygulama Durumu
+      const appState = {
+        mode: 'play',
+        controls: [],
+        templates: [],
+        settings: {
+          snapToGrid: true,
+          showGrid: true,
+          hapticFeedback: true,
+          showSerialMonitor: true,
+          lineEnding: 'none',
+          lastBtAddress: '',
+        },
+        historyStack: [],
+        redoStack: [],
+        selectedColor: 'cyan',
+        serialExpanded: false,
+        confirmCallback: null,
+        codeGenTab: 'arduino',
+      };
+
+      // Donanım Bağlantı Durumu ('sim' | 'bt')
+      const hwState = {
+        activeTransport: 'sim',
+        modalTab: 'sim',
+        bt: {
+          mode: 'serial', // 'serial' | 'hid'
+          hidSupported: true,
+          hidReady: false,
+          state: 'DISCONNECTED',
+          address: '',
+          name: '',
+          devices: [],
+          permission: true,
+          rxBuffer: '',
+          decoder: (typeof TextDecoder !== 'undefined') ? new TextDecoder('utf-8') : null,
+        },
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      const workspace = $('workspace');
+      const emptyState = $('emptyState');
+      const fabAddControl = $('fabAddControl');
+      const serialPanel = $('serialPanel');
+      const serialLog = $('serialLog');
+      const iconSerialChevron = $('iconSerialChevron');
+      const rawSerialForm = $('rawSerialForm');
+      const inputRawSerial = $('inputRawSerial');
+      const serialModePulse = $('serialModePulse');
+      const serialTargetBadge = $('serialTargetBadge');
+
+      const btnModePlay = $('btnModePlay');
+      const btnModeEdit = $('btnModeEdit');
+      const btnUndo = $('btnUndo');
+      const btnRedo = $('btnRedo');
+      const btnClearAll = $('btnClearAll');
+
+      const hwStatusDot = $('hwStatusDot');
+      const hwStatusLabel = $('hwStatusLabel');
+      const drawerHwBadge = $('drawerHwBadge');
+
+      const hwModal = $('hwModal');
+      const hwPanelSim = $('hwPanelSim');
+      const hwPanelBt = $('hwPanelBt');
+      const lineEndingWrap = $('lineEndingWrap');
+      const selectLineEnding = $('selectLineEnding');
+      const selectBtDevice = $('selectBtDevice');
+      const btDeviceStatus = $('btDeviceStatus');
+      const btCompatWarning = $('btCompatWarning');
+      const btPermWarning = $('btPermWarning');
+      const btHidUnsupported = $('btHidUnsupported');
+      const btHidInfo = $('btHidInfo');
+      const btHidReady = $('btHidReady');
+      const btSerialNote = $('btSerialNote');
+      const btnBtOpenSettings = $('btnBtOpenSettings');
+      const btnBtConnectToggle = $('btnBtConnectToggle');
+      const btnBtRefresh = $('btnBtRefresh');
+
+      const codeGenModal = $('codeGenModal');
+      const tabCodeArduino = $('tabCodeArduino');
+      const tabCodeEsp32 = $('tabCodeEsp32');
+      const codeGenOutput = $('codeGenOutput');
+
+      const drawerContainer = $('drawerContainer');
+      const drawerBackdrop = $('drawerBackdrop');
+      const drawerPanel = $('drawerPanel');
+      const saveTemplateForm = $('saveTemplateForm');
+      const inputTemplateName = $('inputTemplateName');
+      const templateList = $('templateList');
+      const templateCountBadge = $('templateCountBadge');
+      const hidPresetList = $('hidPresetList');
+
+      const settingSnapGrid = $('settingSnapGrid');
+      const settingShowGrid = $('settingShowGrid');
+      const settingHaptic = $('settingHaptic');
+      const settingShowSerial = $('settingShowSerial');
+
+      const editModal = $('editModal');
+      const editModalTitle = $('editModalTitle');
+      const controlForm = $('controlForm');
+      const fieldId = $('fieldId');
+      const fieldLabel = $('fieldLabel');
+      const fieldCmdOn = $('fieldCmdOn');
+      const fieldCmdOff = $('fieldCmdOff');
+      const fieldCmdCenter = $('fieldCmdCenter');
+      const labelCmdOn = $('labelCmdOn');
+      const labelCmdOff = $('labelCmdOff');
+      const standardCmdsWrap = $('standardCmdsWrap');
+      const wrapCmdCenter = $('wrapCmdCenter');
+      const sliderOptionsWrap = $('sliderOptionsWrap');
+      const fieldSpringReturn = $('fieldSpringReturn');
+
+      const joystickCmdsWrap = $('joystickCmdsWrap');
+      const fieldCmdUp = $('fieldCmdUp');
+      const fieldCmdDown = $('fieldCmdDown');
+      const fieldCmdLeft = $('fieldCmdLeft');
+      const fieldCmdRight = $('fieldCmdRight');
+      const fieldCmdJoyStop = $('fieldCmdJoyStop');
+
+      const masterToggleOption = $('masterToggleOption');
+      const fieldIsMaster = $('fieldIsMaster');
+      const fieldMasterId = $('fieldMasterId');
+      const groupPriorityWrap = $('groupPriorityWrap');
+      const fieldGroupName = $('fieldGroupName');
+      const fieldPriority = $('fieldPriority');
+
+      const btnDeleteControl = $('btnDeleteControl');
+      const colorPicker = $('colorPicker');
+
+      const jsonModal = $('jsonModal');
+      const tabJsonExport = $('tabJsonExport');
+      const tabJsonImport = $('tabJsonImport');
+      const panelJsonExport = $('panelJsonExport');
+      const panelJsonImport = $('panelJsonImport');
+      const jsonExportOutput = $('jsonExportOutput');
+      const jsonImportInput = $('jsonImportInput');
+
+      const confirmModal = $('confirmModal');
+      const confirmModalTitle = $('confirmModalTitle');
+      const confirmModalMessage = $('confirmModalMessage');
+      const btnConfirmOk = $('btnConfirmOk');
+
+      const toastEl = $('toast');
+
+      // --- GÜVENLİ YARDIMCILAR ---
+
+      function safeStorageGet(key) {
+        try { return window.localStorage.getItem(key); } catch (e) { return null; }
+      }
+      function safeStorageSet(key, val) {
+        try { window.localStorage.setItem(key, val); } catch (e) {}
+      }
+
+      function safeDownloadFile(content, filename, mimeType) {
+        if (nativeBT && typeof nativeBT.saveFile === 'function') {
+          try {
+            nativeBT.saveFile(filename, mimeType, content);
+            return 'native';
+          } catch (e) {
+            showToast('Dosya kaydedilemedi');
             return false;
+          }
         }
-        final String cmd = new String(data, StandardCharsets.UTF_8).trim();
-        if (cmd.isEmpty()) return false;
+        try {
+          const blob = new Blob([content], { type: mimeType });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+          return true;
+        } catch (e) {
+          showToast('Dosya indirme bu ortamda desteklenmiyor');
+          return false;
+        }
+      }
 
-        executor.execute(() -> {
-            long t0 = System.nanoTime();
-            boolean ok = handleCommand(cmd);
-            if (ok) {
-                long micros = (System.nanoTime() - t0) / 1000L;
-                Listener l = this.listener;
-                if (l != null) l.onSendComplete(data.length, micros);
-            }
+      function deepClone(obj) { return JSON.parse(JSON.stringify(obj)); }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function formatTurkishDateTime(date) {
+        const d = date || new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+      }
+
+      function triggerHaptic(pattern) {
+        if (!appState.settings.hapticFeedback) return;
+        const p = pattern || 16;
+        try {
+          if (nativeBT && typeof nativeBT.vibrate === 'function') {
+            nativeBT.vibrate(Array.isArray(p) ? p.join(',') : String(p));
+            return;
+          }
+          if (navigator && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(p);
+          }
+        } catch (e) {}
+      }
+
+      function triggerShake(el) {
+        if (!el) return;
+        el.classList.remove('animate-shake');
+        void el.offsetWidth;
+        el.classList.add('animate-shake');
+        setTimeout(() => el.classList.remove('animate-shake'), 380);
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.remove('opacity-0');
+        toastEl.classList.add('opacity-100');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.remove('opacity-100');
+          toastEl.classList.add('opacity-0');
+        }, 2400);
+      }
+
+      function openConfirmModal(title, message, okLabel, onConfirm) {
+        confirmModalTitle.textContent = title;
+        confirmModalMessage.textContent = message;
+        btnConfirmOk.textContent = okLabel || 'Evet';
+        appState.confirmCallback = onConfirm;
+        confirmModal.classList.remove('hidden');
+      }
+
+      function closeConfirmModal() {
+        confirmModal.classList.add('hidden');
+        appState.confirmCallback = null;
+      }
+
+      function copyTextFallback(textareaEl, successMsg) {
+        try {
+          textareaEl.focus();
+          textareaEl.select();
+          textareaEl.setSelectionRange(0, 999999);
+          document.execCommand('copy');
+          showToast(successMsg);
+        } catch (e) {
+          showToast('Kopyalama başarısız');
+        }
+      }
+
+      function getLineEndingStr() {
+        if (hwState.bt.mode === 'hid') return '';
+        if (appState.settings.lineEnding === 'lf') return '\n';
+        if (appState.settings.lineEnding === 'crlf') return '\r\n';
+        return '';
+      }
+
+      // --- DONANIM BAĞLANTISI (SIMÜLASYON, SERİ SPP & KUMANDA HID) ---
+
+      function currentTransportTag() {
+        if (hwState.activeTransport === 'bt' && hwState.bt.state === 'CONNECTED') {
+          return hwState.bt.mode === 'hid' ? 'HID' : 'BT';
+        }
+        return 'SIM';
+      }
+
+      function updateHardwareStatusUI() {
+        const bt = hwState.bt;
+        const connected = hwState.activeTransport === 'bt' && bt.state === 'CONNECTED';
+        const isHid = bt.mode === 'hid';
+
+        if (connected && isHid) {
+          hwStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-violet-400 shadow-[0_0_8px_#a78bfa] shrink-0';
+          hwStatusLabel.textContent = 'HID';
+          hwStatusLabel.className = 'text-[11px] font-mono font-semibold text-violet-300';
+          drawerHwBadge.textContent = 'HID';
+          drawerHwBadge.className = 'px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 font-mono text-[10px] text-violet-300';
+          serialModePulse.className = 'w-2 h-2 rounded-full bg-violet-400 animate-pulse shrink-0';
+          serialTargetBadge.textContent = 'HID';
+          serialTargetBadge.className = 'px-1.5 py-0.5 rounded bg-violet-500/20 border border-violet-500/40 text-[10px] font-mono text-violet-300 shrink-0';
+        } else if (connected) {
+          hwStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_8px_#38bdf8] shrink-0';
+          hwStatusLabel.textContent = 'BT';
+          hwStatusLabel.className = 'text-[11px] font-mono font-semibold text-sky-300';
+          drawerHwBadge.textContent = 'BT';
+          drawerHwBadge.className = 'px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 font-mono text-[10px] text-sky-300';
+          serialModePulse.className = 'w-2 h-2 rounded-full bg-sky-400 animate-pulse shrink-0';
+          serialTargetBadge.textContent = 'BT';
+          serialTargetBadge.className = 'px-1.5 py-0.5 rounded bg-sky-500/20 border border-sky-500/40 text-[10px] font-mono text-sky-300 shrink-0';
+        } else if (bt.state === 'CONNECTING') {
+          hwStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse shrink-0';
+          hwStatusLabel.textContent = isHid ? 'HID…' : 'BT…';
+          hwStatusLabel.className = 'text-[11px] font-mono font-semibold text-amber-300';
+          drawerHwBadge.textContent = isHid ? 'HID…' : 'BT…';
+          drawerHwBadge.className = 'px-1.5 py-0.5 rounded bg-amber-500/20 border border-amber-400/40 font-mono text-[10px] text-amber-300';
+          serialModePulse.className = 'w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0';
+          serialTargetBadge.textContent = 'SIM';
+          serialTargetBadge.className = 'px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300 shrink-0';
+        } else {
+          hwStatusDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400 shrink-0';
+          hwStatusLabel.textContent = 'SIM';
+          hwStatusLabel.className = 'text-[11px] font-mono font-semibold text-slate-300';
+          drawerHwBadge.textContent = 'SIM';
+          drawerHwBadge.className = 'px-1.5 py-0.5 rounded bg-slate-900/80 font-mono text-[10px] text-slate-300';
+          serialModePulse.className = 'w-2 h-2 rounded-full bg-slate-400 shrink-0';
+          serialTargetBadge.textContent = 'SIM';
+          serialTargetBadge.className = 'px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-300 shrink-0';
+        }
+
+        updateBtPanelUI();
+      }
+
+      function updateBtPanelUI() {
+        const bt = hwState.bt;
+        const st = bt.state;
+        const isHid = bt.mode === 'hid';
+
+        btCompatWarning.classList.toggle('hidden', Boolean(nativeBT));
+        btPermWarning.classList.toggle('hidden', !(nativeBT && !bt.permission));
+
+        // Mod butonları (Seri / HID)
+        document.querySelectorAll('.bt-mode-btn').forEach((btn) => {
+          const active = btn.dataset.btMode === bt.mode;
+          const activeColor = btn.dataset.btMode === 'hid' ? 'bg-violet-600 text-white shadow' : 'bg-sky-600 text-white shadow';
+          btn.className = active
+            ? ('bt-mode-btn py-2 px-2 rounded-lg text-[11px] font-semibold transition-all ' + activeColor)
+            : 'bt-mode-btn py-2 px-2 rounded-lg text-[11px] font-semibold transition-all text-slate-400 hover:text-slate-200';
+          btn.disabled = !nativeBT || st !== 'DISCONNECTED';
         });
-        return true;
-    }
 
-    // ------------------------------------------------------------------
-    // Komut Çözümleyici (Multi-Key + Mouse + Media)
-    // ------------------------------------------------------------------
-    @SuppressLint("MissingPermission")
-    private boolean handleCommand(String raw) {
-        String cmd = raw.toUpperCase(Locale.ROOT);
+        btHidUnsupported.classList.toggle('hidden', !(isHid && !bt.hidSupported));
+        btHidInfo.classList.toggle('hidden', !(isHid && bt.hidSupported));
+        btSerialNote.classList.toggle('hidden', isHid);
+        lineEndingWrap.classList.toggle('hidden', hwState.modalTab === 'bt' && isHid);
 
-        // 1) Göreli Fare Hareketi: MOUSE:dx,dy veya MOUSE:dx,dy,wheel
-        if (cmd.startsWith("MOUSE:")) {
-            String[] parts = cmd.substring(6).split(",");
-            if (parts.length < 2) return false;
-            try {
-                byte dx = clampByte(Integer.parseInt(parts[0].trim()));
-                byte dy = clampByte(Integer.parseInt(parts[1].trim()));
-                byte wheel = parts.length >= 3 ? clampByte(Integer.parseInt(parts[2].trim())) : 0;
-                return sendMouseReport(activeMouseButtons, dx, dy, wheel);
-            } catch (NumberFormatException e) {
-                return false;
+        if (bt.hidReady) {
+          btHidReady.textContent = 'Hazır';
+          btHidReady.className = 'font-mono font-semibold text-emerald-400';
+        } else {
+          btHidReady.textContent = 'Hazırlanıyor...';
+          btHidReady.className = 'font-mono font-semibold text-amber-400';
+        }
+
+        if (st === 'CONNECTED') {
+          btDeviceStatus.textContent = 'Bağlı (' + (isHid ? 'HID' : 'Seri') + '): ' + (bt.name || bt.address || 'Cihaz');
+          btDeviceStatus.className = 'text-xs font-mono ' + (isHid ? 'text-violet-400' : 'text-sky-400') + ' font-semibold truncate';
+          btnBtConnectToggle.textContent = 'Bağlantıyı Kes';
+          btnBtConnectToggle.className = 'w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-all disabled:opacity-40';
+        } else if (st === 'CONNECTING') {
+          btDeviceStatus.textContent = 'Bağlanıyor...';
+          btDeviceStatus.className = 'text-xs font-mono text-amber-400 font-semibold truncate';
+          btnBtConnectToggle.textContent = 'İptal Et';
+          btnBtConnectToggle.className = 'w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold transition-all disabled:opacity-40';
+        } else if (st === 'DISCONNECTING') {
+          btDeviceStatus.textContent = 'Kapatılıyor...';
+          btDeviceStatus.className = 'text-xs font-mono text-amber-400 truncate';
+          btnBtConnectToggle.textContent = 'Kapatılıyor...';
+          btnBtConnectToggle.className = 'w-full py-2.5 rounded-xl bg-slate-700 text-white text-xs font-semibold transition-all disabled:opacity-40';
+        } else {
+          btDeviceStatus.textContent = 'Bağlı değil';
+          btDeviceStatus.className = 'text-xs font-mono text-slate-400 truncate';
+          btnBtConnectToggle.textContent = isHid ? 'Kumanda Olarak Bağlan' : 'Bağlan';
+          btnBtConnectToggle.className = isHid
+            ? 'w-full py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 active:scale-[0.99] text-white text-xs font-semibold shadow-lg shadow-violet-600/20 transition-all disabled:opacity-40'
+            : 'w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 active:scale-[0.99] text-white text-xs font-semibold shadow-lg shadow-sky-600/20 transition-all disabled:opacity-40';
+        }
+
+        const hidBlocked = isHid && !bt.hidSupported;
+        btnBtConnectToggle.disabled = !nativeBT || st === 'DISCONNECTING' || hidBlocked;
+        selectBtDevice.disabled = !nativeBT || st !== 'DISCONNECTED' || hidBlocked;
+        btnBtRefresh.disabled = !nativeBT || st !== 'DISCONNECTED';
+      }
+
+      function renderBtDevices() {
+        const list = hwState.bt.devices;
+        const wanted = selectBtDevice.value || appState.settings.lastBtAddress || '';
+        selectBtDevice.innerHTML = '';
+
+        if (list.length === 0) {
+          const opt = document.createElement('option');
+          opt.value = '';
+          opt.textContent = hwState.bt.permission ? 'Eşleşmiş cihaz bulunamadı' : 'İzin gerekli';
+          selectBtDevice.appendChild(opt);
+          return;
+        }
+
+        list.forEach((d) => {
+          const opt = document.createElement('option');
+          opt.value = d.address;
+          opt.textContent = d.name + '  [' + d.address + ']';
+          selectBtDevice.appendChild(opt);
+        });
+
+        if (wanted && list.some((d) => d.address === wanted)) {
+          selectBtDevice.value = wanted;
+        }
+      }
+
+      function selectBtMode(targetMode) {
+        if (!nativeBT) {
+          hwState.bt.mode = targetMode;
+          updateBtPanelUI();
+          return;
+        }
+        if (hwState.bt.state !== 'DISCONNECTED') {
+          showToast('Mod değiştirmek için önce bağlantıyı kesin');
+          return;
+        }
+        if (targetMode === 'hid' && !hwState.bt.hidSupported) {
+          showToast('HID modu için Android 9 veya üzeri gerekir');
+          return;
+        }
+        try {
+          const ok = nativeBT.setMode(targetMode);
+          if (!ok) {
+            showToast('Mod değiştirilemedi');
+          } else {
+            hwState.bt.mode = targetMode;
+            updateHardwareStatusUI();
+          }
+        } catch (e) {
+          showToast('Mod geçişi başarısız');
+        }
+      }
+
+      function onBtConnectToggleClicked() {
+        if (!nativeBT) {
+          showToast('Bluetooth yalnızca Android uygulamasında çalışır');
+          return;
+        }
+        const st = hwState.bt.state;
+        if (st === 'CONNECTED' || st === 'CONNECTING') {
+          try { nativeBT.disconnect(); } catch (e) {}
+          return;
+        }
+        if (st !== 'DISCONNECTED') return;
+
+        const address = selectBtDevice.value;
+        if (!address) {
+          showToast('Önce telefonun ayarlarından cihazı eşleştirip listeden seçin');
+          return;
+        }
+        appState.settings.lastBtAddress = address;
+        saveSettings();
+        const label = hwState.bt.mode === 'hid' ? 'HID Kumanda' : 'Bluetooth Seri';
+        logSerialEvent('BAĞLANIYOR', label + ' · ' + address, 'system');
+        try { nativeBT.connect(address); } catch (e) { showToast('Bağlantı başlatılamadı'); }
+      }
+
+      function b64ToBytes(b64) {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+
+      function handleNativeEvent(e) {
+        if (!e || !e.t) return;
+        const bt = hwState.bt;
+
+        switch (e.t) {
+          case 'caps': {
+            bt.hidSupported = Boolean(e.hid);
+            updateBtPanelUI();
+            break;
+          }
+          case 'hidReady': {
+            bt.hidReady = Boolean(e.ready);
+            updateBtPanelUI();
+            break;
+          }
+          case 'state': {
+            if (e.mode === 'serial' || e.mode === 'hid') {
+              bt.mode = e.mode;
             }
-        }
-
-        // 2) Fare Tuşları: MOUSEBTN:LEFT_DOWN, RIGHT_UP vb.
-        if (cmd.startsWith("MOUSEBTN:")) {
-            String action = cmd.substring(9).trim();
-            synchronized (stateLock) {
-                if ("LEFT_DOWN".equals(action)) activeMouseButtons |= 0x01;
-                else if ("LEFT_UP".equals(action)) activeMouseButtons &= ~0x01;
-                else if ("RIGHT_DOWN".equals(action)) activeMouseButtons |= 0x02;
-                else if ("RIGHT_UP".equals(action)) activeMouseButtons &= ~0x02;
-                else if ("MIDDLE_DOWN".equals(action)) activeMouseButtons |= 0x04;
-                else if ("MIDDLE_UP".equals(action)) activeMouseButtons &= ~0x04;
-                else if ("LEFT_CLICK".equals(action)) {
-                    sendMouseReport((byte) (activeMouseButtons | 0x01), (byte) 0, (byte) 0, (byte) 0);
-                    sleepQuietly(20);
-                    return sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0);
-                } else if ("RIGHT_CLICK".equals(action)) {
-                    sendMouseReport((byte) (activeMouseButtons | 0x02), (byte) 0, (byte) 0, (byte) 0);
-                    sleepQuietly(20);
-                    return sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0);
-                }
+            bt.state = e.state;
+            bt.address = e.address || '';
+            if (e.state === 'CONNECTED') {
+              hwState.activeTransport = 'bt';
+            } else if (hwState.activeTransport === 'bt') {
+              hwState.activeTransport = 'sim';
             }
-            return sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0);
-        }
-
-        // 3) Çoklu Tuş Basma (6-Key Rollover): KEYDOWN:W veya KEYDOWN:SHIFT
-        if (cmd.startsWith("KEYDOWN:")) {
-            String token = cmd.substring(8).trim();
-            synchronized (stateLock) {
-                if (MOD_MAP.containsKey(token)) {
-                    activeModifiers |= MOD_MAP.get(token);
-                } else if (KEY_MAP.containsKey(token)) {
-                    Byte code = KEY_MAP.get(token);
-                    if (!activeKeys.contains(code) && activeKeys.size() < 6) {
-                        activeKeys.add(code);
-                    }
-                } else {
-                    return false;
-                }
+            if (e.state === 'DISCONNECTED') {
+              bt.name = '';
             }
-            return sendCurrentKeyboardReport();
-        }
-
-        // 4) Çoklu Tuş Bırakma: KEYUP:W
-        if (cmd.startsWith("KEYUP:")) {
-            String token = cmd.substring(6).trim();
-            synchronized (stateLock) {
-                if (MOD_MAP.containsKey(token)) {
-                    activeModifiers &= ~MOD_MAP.get(token);
-                } else if (KEY_MAP.containsKey(token)) {
-                    activeKeys.remove(KEY_MAP.get(token));
-                } else {
-                    return false;
-                }
+            updateHardwareStatusUI();
+            break;
+          }
+          case 'connected': {
+            bt.name = e.name || '';
+            bt.rxBuffer = '';
+            if (hwState.bt.decoder) {
+              try { hwState.bt.decoder = new TextDecoder('utf-8'); } catch (err) {}
             }
-            return sendCurrentKeyboardReport();
-        }
-
-        // 5) Tek Tık Klavye (Kombinasyon destekli): KEY:SPACE veya KEY:CTRL+C
-        if (cmd.startsWith("KEY:")) {
-            String[] parts = cmd.substring(4).split("\\+");
-            byte mod = activeModifiers;
-            byte key = 0;
-            for (String p : parts) {
-                String t = p.trim();
-                if (MOD_MAP.containsKey(t)) mod |= MOD_MAP.get(t);
-                else if (KEY_MAP.containsKey(t)) key = KEY_MAP.get(t);
+            const tag = bt.mode === 'hid' ? 'HID Kumanda' : 'Bluetooth';
+            logSerialEvent('BAĞLANDI', tag + ' · ' + (e.name || e.address), 'system');
+            showToast(tag + ' bağlandı: ' + (e.name || e.address));
+            if (!hwModal.classList.contains('hidden')) closeHwModal();
+            updateHardwareStatusUI();
+            break;
+          }
+          case 'disconnected': {
+            bt.rxBuffer = '';
+            logSerialEvent('KESİLDİ', e.message || 'Bağlantı sonlandı', 'system');
+            if (e.reason && e.reason !== 'USER_REQUESTED') {
+              showToast('Bağlantı kesildi (Simülasyona dönüldü)');
             }
-            byte[] report = buildKeyboardReport(mod, key);
-            boolean ok = sendRawReport(REPORT_ID_KEYBOARD, report);
-            sleepQuietly(25);
-            sendCurrentKeyboardReport(); // Eski basılı tuşlara geri dön
-            return ok;
+            break;
+          }
+          case 'rx': {
+            if (!bt.decoder || !e.b64) break;
+            const chunk = bt.decoder.decode(b64ToBytes(e.b64), { stream: true });
+            handleIncomingRxChunk(chunk, 'BT');
+            break;
+          }
+          case 'error': {
+            logSerialEvent('', (e.code || 'HATA') + ' · ' + (e.message || ''), 'blocked');
+            const loud = ['BLUETOOTH_DISABLED', 'PERMISSION_DENIED', 'CONNECTION_FAILED', 'CONNECTION_LOST',
+              'WRITE_FAILED', 'INVALID_ADDRESS', 'ADAPTER_UNAVAILABLE'];
+            if (loud.indexOf(e.code) !== -1 && e.message) showToast(e.message);
+            break;
+          }
+          case 'devices': {
+            bt.devices = Array.isArray(e.list) ? e.list : [];
+            bt.permission = true;
+            renderBtDevices();
+            updateBtPanelUI();
+            break;
+          }
+          case 'perm': {
+            bt.permission = Boolean(e.granted);
+            if (!bt.permission) {
+              bt.devices = [];
+              renderBtDevices();
+            }
+            updateBtPanelUI();
+            break;
+          }
+          case 'toast': {
+            if (e.message) showToast(e.message);
+            break;
+          }
+          default:
+            break;
         }
+      }
 
-        // 6) Medya / TV Komutları: MEDIA:VOL_UP vb.
-        if (cmd.startsWith("MEDIA:")) {
-            Integer code = MEDIA_MAP.get(cmd.substring(6).trim());
-            if (code == null) return false;
-            byte[] press = new byte[] { (byte) (code & 0xFF), (byte) ((code >> 8) & 0xFF) };
-            byte[] release = new byte[] { 0x00, 0x00 };
-            boolean ok = sendRawReport(REPORT_ID_CONSUMER, press);
-            sleepQuietly(25);
-            sendRawReport(REPORT_ID_CONSUMER, release);
-            return ok;
-        }
+      function isShown(el) {
+        return Boolean(el) && !el.classList.contains('hidden');
+      }
 
+      function handleBackPress() {
+        if (isShown(confirmModal)) { closeConfirmModal(); return true; }
+        if (isShown(editModal)) { closeEditModal(); return true; }
+        if (isShown(jsonModal)) { closeJsonModal(); return true; }
+        if (isShown(codeGenModal)) { closeCodeGenModal(); return true; }
+        if (isShown(hwModal)) { closeHwModal(); return true; }
+        if (!drawerPanel.classList.contains('-translate-x-full')) { closeDrawer(); return true; }
+        if (appState.mode === 'edit') { setMode('play'); return true; }
         return false;
-    }
+      }
 
-    private boolean sendCurrentKeyboardReport() {
-        byte[] report = new byte[8];
-        synchronized (stateLock) {
-            report[0] = activeModifiers;
-            for (int i = 0; i < Math.min(6, activeKeys.size()); i++) {
-                report[2 + i] = activeKeys.get(i);
-            }
+      window.LeiNative = {
+        onEvent: function (e) {
+          try { handleNativeEvent(e); } catch (err) {}
+        },
+        handleBack: function () {
+          try { return handleBackPress(); } catch (err) { return false; }
+        },
+      };
+
+      function handleIncomingRxChunk(chunk, sourceTag) {
+        const cleaned = chunk.replace(/\r/g, '');
+        if (!cleaned) return;
+        const bt = hwState.bt;
+        bt.rxBuffer += cleaned;
+
+        if (bt.rxBuffer.includes('\n')) {
+          const lines = bt.rxBuffer.split('\n');
+          bt.rxBuffer = lines.pop() || '';
+          lines.forEach((line) => {
+            const trimmed = line.trim();
+            if (trimmed) logSerialEvent(trimmed, sourceTag, 'rx');
+          });
+        } else if (bt.rxBuffer.length >= 32) {
+          logSerialEvent(bt.rxBuffer, sourceTag, 'rx');
+          bt.rxBuffer = '';
         }
-        return sendRawReport(REPORT_ID_KEYBOARD, report);
-    }
+      }
 
-    private byte[] buildKeyboardReport(byte mod, byte extraKey) {
-        byte[] report = new byte[8];
-        synchronized (stateLock) {
-            report[0] = mod;
-            int idx = 0;
-            for (Byte k : activeKeys) {
-                if (idx < 6) report[2 + idx++] = k;
-            }
-            if (extraKey != 0 && idx < 6 && !activeKeys.contains(extraKey)) {
-                report[2 + idx] = extraKey;
-            }
-        }
-        return report;
-    }
+      // --- ÇİFT YÖNLÜ SERİ MONİTÖR ---
 
-    private boolean sendMouseReport(byte buttons, byte dx, byte dy, byte wheel) {
-        return sendRawReport(REPORT_ID_MOUSE, new byte[] { buttons, dx, dy, wheel });
-    }
+      function logSerialEvent(payload, sourceLabel, level, targetTag) {
+        const lvl = level || 'tx';
+        const now = new Date();
+        const time = now.toTimeString().slice(0, 8);
+        const line = document.createElement('div');
+        line.className = 'flex items-baseline gap-1.5 leading-snug';
 
-    @SuppressLint("MissingPermission")
-    private boolean sendRawReport(int reportId, byte[] bytes) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || hidDevice == null || hostDevice == null) {
-            return false;
-        }
-        try {
-            return hidDevice.sendReport(hostDevice, reportId, bytes);
-        } catch (RuntimeException e) {
-            return false;
-        }
-    }
+        const target = targetTag || currentTransportTag();
+        const targetColor =
+          target === 'HID' ? 'bg-violet-500/20 text-violet-300 border-violet-500/30' :
+          target === 'BT'  ? 'bg-sky-500/20 text-sky-300 border-sky-500/30' :
+          'bg-slate-800 text-slate-400 border-slate-700';
 
-    private void clearAllInputs() {
-        synchronized (stateLock) {
-            activeKeys.clear();
-            activeModifiers = 0;
-            activeMouseButtons = 0;
-        }
-        sendRawReport(REPORT_ID_KEYBOARD, new byte[8]);
-        sendRawReport(REPORT_ID_MOUSE, new byte[4]);
-    }
-
-    // ------------------------------------------------------------------
-    // HID Profil Yaşam Döngüsü
-    // ------------------------------------------------------------------
-    private final BluetoothProfile.ServiceListener profileListener = new BluetoothProfile.ServiceListener() {
-        @Override
-        public void onServiceConnected(int profile, BluetoothProfile proxy) {
-            if (profile == BluetoothProfile.HID_DEVICE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                hidDevice = (BluetoothHidDevice) proxy;
-                registerHidApp();
-            }
+        if (lvl === 'rx') {
+          line.innerHTML =
+            '<span class="text-slate-500 shrink-0">[' + time + ']</span>' +
+            '<span class="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold shrink-0">RX ←</span>' +
+            '<span class="text-emerald-300 font-semibold break-all">' + escapeHtml(payload) + '</span>' +
+            '<span class="text-slate-500 text-[10px] shrink-0">(' + escapeHtml(sourceLabel) + ')</span>';
+        } else if (lvl === 'blocked') {
+          line.innerHTML =
+            '<span class="text-slate-500 shrink-0">[' + time + ']</span>' +
+            '<span class="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold shrink-0">ENGEL</span>' +
+            '<span class="text-rose-300 truncate">' + escapeHtml(sourceLabel) + '</span>';
+        } else if (lvl === 'auto-off') {
+          line.innerHTML =
+            '<span class="text-slate-500 shrink-0">[' + time + ']</span>' +
+            '<span class="px-1 py-0.5 rounded border ' + targetColor + ' text-[9px] font-bold shrink-0">' + target + '</span>' +
+            '<span class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold shrink-0">OTO-KAPAT</span>' +
+            '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold shrink-0">\'' + escapeHtml(payload) + '\'</span>' +
+            '<span class="text-slate-400 truncate text-[10px]">' + escapeHtml(sourceLabel) + '</span>';
+        } else if (lvl === 'system') {
+          line.innerHTML =
+            '<span class="text-slate-500 shrink-0">[' + time + ']</span>' +
+            '<span class="px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold shrink-0">SİSTEM</span>' +
+            '<span class="text-slate-300 truncate">' + escapeHtml(payload) + ' · ' + escapeHtml(sourceLabel) + '</span>';
+        } else {
+          line.innerHTML =
+            '<span class="text-slate-500 shrink-0">[' + time + ']</span>' +
+            '<span class="px-1 py-0.5 rounded border ' + targetColor + ' text-[9px] font-bold shrink-0">' + target + '</span>' +
+            '<span class="text-cyan-400 font-semibold shrink-0">TX →</span>' +
+            '<span class="px-1.5 py-0.5 rounded bg-slate-800 text-amber-300 font-semibold shrink-0">\'' + escapeHtml(payload) + '\'</span>' +
+            '<span class="text-slate-400 truncate text-[10px]">' + escapeHtml(sourceLabel) + '</span>';
         }
 
-        @Override
-        public void onServiceDisconnected(int profile) {
-            if (profile == BluetoothProfile.HID_DEVICE) {
-                hidDevice = null;
-                registered = false;
-                notifyReg(false);
-                teardown(DisconnectReason.CONNECTION_LOST, "HID servisi koptu.");
-            }
+        serialLog.appendChild(line);
+        while (serialLog.children.length > 150) {
+          serialLog.removeChild(serialLog.firstChild);
         }
-    };
+        serialLog.scrollTop = serialLog.scrollHeight;
+      }
 
-    @SuppressLint("MissingPermission")
-    private void registerHidApp() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || hidDevice == null || !hasConnectPermission()) return;
-        BluetoothHidDeviceAppSdpSettings sdp = new BluetoothHidDeviceAppSdpSettings(
-            "LeiStick Remote",
-            "LeiStick Multi-Key & Mouse HID",
-            "Leitacy",
-            BluetoothHidDevice.SUBCLASS1_COMBO,
-            HID_REPORT_DESCRIPTOR
+      function sendSerial(payload, sourceLabel, level) {
+        const lvl = level || 'tx';
+        if (lvl === 'blocked' || lvl === 'system') {
+          logSerialEvent(payload, sourceLabel, lvl);
+          return;
+        }
+        if (payload === undefined || payload === null || payload === '') return;
+
+        const wireText = String(payload) + getLineEndingStr();
+        const tag = currentTransportTag();
+
+        logSerialEvent(String(payload), sourceLabel, lvl, tag);
+
+        if (hwState.activeTransport === 'bt' && nativeBT) {
+          try { nativeBT.send(wireText); } catch (e) {}
+        }
+      }
+
+      // --- DİNAMİK ARDUINO / ESP32 KOD ÜRETİCİ ---
+
+      function collectUniqueCommands() {
+        const cmdMap = new Map();
+        const addCmd = (cmd, desc) => {
+          if (!cmd || !String(cmd).trim()) return;
+          const clean = String(cmd).trim();
+          if (!cmdMap.has(clean)) {
+            cmdMap.set(clean, desc);
+          } else {
+            const prev = cmdMap.get(clean);
+            if (!prev.includes(desc)) cmdMap.set(clean, prev + ' / ' + desc);
+          }
+        };
+
+        appState.controls.forEach((c) => {
+          if (c.type === 'joystick') {
+            addCmd(c.cmdUp, c.label + ' - Yukari');
+            addCmd(c.cmdDown, c.label + ' - Asagi');
+            addCmd(c.cmdLeft, c.label + ' - Sol');
+            addCmd(c.cmdRight, c.label + ' - Sag');
+            addCmd(c.cmdCenter, c.label + ' - Dur');
+          } else if (c.type === 'slider') {
+            addCmd(c.cmdOn, c.label + ' - Ileri/Sag');
+            addCmd(c.cmdOff, c.label + ' - Geri/Sol');
+            addCmd(c.cmdCenter, c.label + ' - Merkez/Dur');
+          } else if (c.type === 'toggle') {
+            addCmd(c.cmdOn, c.label + ' - AC');
+            addCmd(c.cmdOff, c.label + ' - KAPAT');
+          } else {
+            addCmd(c.cmdOn, c.label + ' - Basildi');
+            addCmd(c.cmdOff, c.label + ' - Birakildi');
+          }
+        });
+
+        return Array.from(cmdMap.entries());
+      }
+
+      function generateCppCode(targetPlatform) {
+        const entries = collectUniqueCommands();
+        const allSingleChar = entries.length > 0 && entries.every((pair) => pair[0].length === 1);
+
+        function buildHandlerBody(indent) {
+          if (entries.length === 0) {
+            return indent + '// Ekrana kontrol eklediginizde komutlar burada otomatik olusur.\n' +
+                   indent + 'Serial.println("Alindi: " + String(cmd));';
+          }
+          if (allSingleChar) {
+            const cases = entries.map((pair) => {
+              const escaped = pair[0].replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+              return indent + "case '" + escaped + "': // " + pair[1] + '\n' +
+                     indent + '  // TODO: ' + pair[1] + ' islemini buraya yazin\n' +
+                     indent + '  break;';
+            }).join('\n');
+            return indent + 'switch (cmd) {\n' + cases + '\n' + indent + 'default:\n' + indent + '  break;\n' + indent + '}';
+          }
+          return entries.map((pair, idx) => {
+            const escaped = pair[0].replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+            const prefix = idx === 0 ? 'if' : 'else if';
+            return indent + prefix + ' (cmd == "' + escaped + '") { // ' + pair[1] + '\n' +
+                   indent + '  // TODO: ' + pair[1] + ' islemini buraya yazin\n' +
+                   indent + '}';
+          }).join('\n');
+        }
+
+        const multiCharNote = allSingleChar
+          ? ''
+          : '// Not: Cok karakterli komutlar icin Donanim ayarlarindan Satir Sonu = \\n (LF) secin.';
+
+        if (targetPlatform === 'arduino') {
+          const header = [
+            '// LeiStick - Arduino + HC-05 / HC-06 (Bluetooth Klasik) Otomatik Kodu',
+            '// Baglanti: HC-05 TX -> D10, HC-05 RX -> D11 (5V -> 3.3V gerilim bolucu ile)',
+          ];
+          if (multiCharNote) header.push(multiCharNote);
+
+          const body = allSingleChar
+            ? [
+                '    char cmd = BT.read();',
+                "    if (cmd == '\\n' || cmd == '\\r') return;",
+                '    BT.print("OK:"); BT.println(cmd);',
+                buildHandlerBody('    '),
+              ]
+            : [
+                "    String cmd = BT.readStringUntil('\\n');",
+                '    cmd.trim();',
+                '    if (cmd.length() == 0) return;',
+                '    BT.println("OK:" + cmd);',
+                buildHandlerBody('    '),
+              ];
+
+          return header.concat([
+            '',
+            '#include <SoftwareSerial.h>',
+            'SoftwareSerial BT(10, 11); // RX, TX',
+            '',
+            'void setup() {',
+            '  Serial.begin(9600);',
+            '  BT.begin(9600);',
+            '}',
+            '',
+            'void loop() {',
+            '  if (BT.available() > 0) {',
+          ]).concat(body).concat(['  }', '}']).join('\n');
+        }
+
+        const esp32Header = [
+          '// LeiStick - ESP32 Bluetooth Klasik (SPP) Kodu',
+          '// Not: Yalnizca klasik ESP32 (WROOM / WROVER) desteklenir.',
+        ];
+        if (multiCharNote) esp32Header.push(multiCharNote);
+
+        const esp32Body = allSingleChar
+          ? [
+              '    char cmd = SerialBT.read();',
+              "    if (cmd == '\\n' || cmd == '\\r') return;",
+              '    SerialBT.print("OK:"); SerialBT.println(cmd);',
+              buildHandlerBody('    '),
+            ]
+          : [
+              "    String cmd = SerialBT.readStringUntil('\\n');",
+              '    cmd.trim();',
+              '    if (cmd.length() == 0) return;',
+              '    SerialBT.println("OK:" + cmd);',
+              buildHandlerBody('    '),
+            ];
+
+        return esp32Header.concat([
+          '',
+          '#include "BluetoothSerial.h"',
+          'BluetoothSerial SerialBT;',
+          '',
+          'void setup() {',
+          '  Serial.begin(115200);',
+          '  SerialBT.begin("LeiStick-ESP32");',
+          '}',
+          '',
+          'void loop() {',
+          '  if (SerialBT.available()) {',
+        ]).concat(esp32Body).concat(['  }', '  delay(2);', '}']).join('\n');
+      }
+
+      function switchCodeGenTab(tab) {
+        appState.codeGenTab = tab;
+        const isArduino = tab === 'arduino';
+        tabCodeArduino.className = isArduino
+          ? 'flex-1 py-2 rounded-xl text-xs font-semibold bg-emerald-600 text-white transition-all'
+          : 'flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 hover:text-white transition-all';
+        tabCodeEsp32.className = !isArduino
+          ? 'flex-1 py-2 rounded-xl text-xs font-semibold bg-sky-600 text-white transition-all'
+          : 'flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 hover:text-white transition-all';
+        codeGenOutput.value = generateCppCode(tab);
+      }
+
+      function openCodeGenModal(tab) {
+        closeDrawer();
+        closeHwModal();
+        switchCodeGenTab(tab || 'arduino');
+        codeGenModal.classList.remove('hidden');
+      }
+      function closeCodeGenModal() { codeGenModal.classList.add('hidden'); }
+
+      function switchHwTab(tab) {
+        hwState.modalTab = tab;
+        hwPanelSim.classList.toggle('hidden', tab !== 'sim');
+        hwPanelBt.classList.toggle('hidden', tab !== 'bt');
+
+        document.querySelectorAll('.hw-tab-btn').forEach((btn) => {
+          const active = btn.dataset.hwTab === tab;
+          btn.className = active
+            ? 'hw-tab-btn py-2 px-2 rounded-lg text-xs font-semibold transition-all bg-cyan-600 text-white shadow'
+            : 'hw-tab-btn py-2 px-2 rounded-lg text-xs font-semibold transition-all text-slate-400 hover:text-slate-200';
+        });
+
+        if (tab === 'bt' && nativeBT && hwState.bt.state === 'DISCONNECTED') {
+          try { nativeBT.requestDevices(); } catch (e) {}
+        }
+        updateBtPanelUI();
+      }
+
+      function openHwModal() {
+        closeDrawer();
+        selectLineEnding.value = appState.settings.lineEnding || 'none';
+        switchHwTab(hwState.activeTransport === 'bt' ? 'bt' : (hwState.modalTab || 'sim'));
+        updateHardwareStatusUI();
+        hwModal.classList.remove('hidden');
+      }
+      function closeHwModal() { hwModal.classList.add('hidden'); }
+
+      // --- AKILLI KURALLAR MOTORU ---
+
+      function getBlockingMaster(ctrl) {
+        const visited = new Set([ctrl.id]);
+        let currentMasterId = ctrl.masterId;
+        while (currentMasterId) {
+          if (visited.has(currentMasterId)) break;
+          visited.add(currentMasterId);
+          const master = appState.controls.find((c) => c.id === currentMasterId && c.type === 'toggle');
+          if (!master) break;
+          if (!master.state) return master;
+          currentMasterId = master.masterId;
+        }
+        return null;
+      }
+
+      function cascadeTurnOffDependents(masterCtrl, visited) {
+        const seen = visited || new Set();
+        seen.add(masterCtrl.id);
+        const dependents = appState.controls.filter(
+          (c) => c.masterId === masterCtrl.id && !seen.has(c.id)
         );
-        try {
-            hidDevice.registerApp(sdp, null, null, executor, hidCallback);
-        } catch (RuntimeException e) {
-            notifyError(ErrorCode.CONNECTION_FAILED, "HID kaydı başarısız: " + e.getMessage());
-        }
-    }
+        dependents.forEach((dep) => {
+          if (dep.type === 'toggle' && dep.state) {
+            dep.state = false;
+            sendSerial(dep.cmdOff, dep.label + ' (' + masterCtrl.label + ' kapandı)', 'auto-off');
+            cascadeTurnOffDependents(dep, seen);
+          }
+        });
+      }
 
-    private final BluetoothHidDevice.Callback hidCallback = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
-        ? new BluetoothHidDevice.Callback() {
-            @Override
-            public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean reg) {
-                registered = reg;
-                notifyReg(reg);
+      // --- GEÇMİŞ MOTORU (UNDO / REDO) ---
+
+      function pushHistorySnapshot(snapshot) {
+        const stateToSave = snapshot ? deepClone(snapshot) : deepClone(appState.controls);
+        appState.historyStack.push(stateToSave);
+        if (appState.historyStack.length > MAX_HISTORY) appState.historyStack.shift();
+        appState.redoStack = [];
+        updateToolbarButtons();
+      }
+
+      function performUndo() {
+        if (appState.historyStack.length === 0) return;
+        appState.redoStack.push(deepClone(appState.controls));
+        appState.controls = appState.historyStack.pop();
+        saveControls();
+        renderWorkspace();
+        updateToolbarButtons();
+        triggerHaptic(12);
+        showToast('Geri alındı');
+      }
+
+      function performRedo() {
+        if (appState.redoStack.length === 0) return;
+        appState.historyStack.push(deepClone(appState.controls));
+        appState.controls = appState.redoStack.pop();
+        saveControls();
+        renderWorkspace();
+        updateToolbarButtons();
+        triggerHaptic(12);
+        showToast('İleri alındı');
+      }
+
+      function updateToolbarButtons() {
+        btnUndo.disabled = appState.historyStack.length === 0;
+        btnRedo.disabled = appState.redoStack.length === 0;
+        btnClearAll.disabled = appState.controls.length === 0;
+      }
+
+      // --- VERİ KALICILIĞI ---
+
+      function loadAllData() {
+        const rawControls = safeStorageGet(KEYS.CONTROLS);
+        if (rawControls) {
+          try {
+            const parsed = JSON.parse(rawControls);
+            appState.controls = Array.isArray(parsed) ? parsed : getDefaultDemoControls();
+          } catch (e) {
+            appState.controls = getDefaultDemoControls();
+          }
+        } else {
+          appState.controls = getDefaultDemoControls();
+          saveControls();
+        }
+
+        const rawTemplates = safeStorageGet(KEYS.TEMPLATES);
+        if (rawTemplates) {
+          try {
+            const parsed = JSON.parse(rawTemplates);
+            appState.templates = Array.isArray(parsed) ? parsed : [];
+          } catch (e) {
+            appState.templates = [];
+          }
+        } else {
+          appState.templates = [
+            {
+              id: 'tpl_demo_rc',
+              name: 'RC Araba (Joyistik + Kurallar)',
+              savedAt: formatTurkishDateTime(new Date()),
+              controls: getDefaultDemoControls(),
+            },
+          ];
+          saveTemplates();
+        }
+
+        const rawSettings = safeStorageGet(KEYS.SETTINGS);
+        if (rawSettings) {
+          try {
+            appState.settings = Object.assign({}, appState.settings, JSON.parse(rawSettings));
+          } catch (e) {}
+        }
+      }
+
+      function saveControls() { safeStorageSet(KEYS.CONTROLS, JSON.stringify(appState.controls)); }
+      function saveTemplates() { safeStorageSet(KEYS.TEMPLATES, JSON.stringify(appState.templates)); }
+      function saveSettings() { safeStorageSet(KEYS.SETTINGS, JSON.stringify(appState.settings)); }
+
+      function applySettingsToUI() {
+        settingSnapGrid.checked = appState.settings.snapToGrid;
+        settingShowGrid.checked = appState.settings.showGrid;
+        settingHaptic.checked = appState.settings.hapticFeedback;
+        settingShowSerial.checked = appState.settings.showSerialMonitor;
+        selectLineEnding.value = appState.settings.lineEnding || 'none';
+
+        canvasStage.classList.toggle('canvas-grid-visible', appState.settings.showGrid);
+        serialPanel.classList.toggle('hidden', !appState.settings.showSerialMonitor);
+      }
+
+      // --- MOD YÖNETİMİ ---
+
+      function setMode(newMode) {
+        appState.mode = newMode;
+        const isEdit = newMode === 'edit';
+
+        if (isEdit) {
+          btnModeEdit.className = 'px-2.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 bg-cyan-600 text-white shadow';
+          btnModePlay.className = 'px-2.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+          fabAddControl.classList.remove('hidden');
+        } else {
+          btnModePlay.className = 'px-2.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 bg-emerald-600 text-white shadow';
+          btnModeEdit.className = 'px-2.5 sm:px-4 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-all flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+          fabAddControl.classList.add('hidden');
+        }
+
+        renderWorkspace();
+      }
+
+      // --- ÇALIŞMA ALANI RENDER ---
+
+      function getControlDimensions(ctrl) {
+        const sizeKey = ctrl.size || 'md';
+        if (ctrl.type === 'joystick') return SIZE_DIMENSIONS.joystick[sizeKey] || SIZE_DIMENSIONS.joystick.lg;
+        if (ctrl.type === 'slider') {
+          return ctrl.orientation === 'horizontal'
+            ? (SIZE_DIMENSIONS.sliderHorizontal[sizeKey] || SIZE_DIMENSIONS.sliderHorizontal.md)
+            : (SIZE_DIMENSIONS.sliderVertical[sizeKey] || SIZE_DIMENSIONS.sliderVertical.md);
+        }
+        return SIZE_DIMENSIONS.button[sizeKey] || SIZE_DIMENSIONS.button.md;
+      }
+
+      function renderWorkspace() {
+        canvasStage.querySelectorAll('.control-item').forEach((el) => el.remove());
+        emptyState.classList.toggle('hidden', appState.controls.length > 0);
+        updateToolbarButtons();
+
+        appState.controls.forEach((ctrl) => {
+          canvasStage.appendChild(createControlElement(ctrl));
+        });
+      }
+
+      function buildRuleBadgesHtml(ctrl, blockingMaster, isEdit) {
+        const pills = [];
+        if (ctrl.type === 'toggle' && ctrl.isMaster) {
+          pills.push('<span class="px-1.5 py-0.5 rounded-md bg-violet-500/25 border border-violet-400/40 text-[9px] font-bold text-violet-200 tracking-wide">ANA</span>');
+        }
+        if (ctrl.type === 'toggle' && ctrl.groupName && ctrl.groupName.trim()) {
+          const p = Number.isFinite(Number(ctrl.priority)) ? Number(ctrl.priority) : 1;
+          pills.push('<span class="px-1.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-600/60 text-[9px] font-mono font-semibold text-slate-200 truncate max-w-[82px]">' + escapeHtml(ctrl.groupName.trim()) + ' · P' + p + '</span>');
+        }
+        if (blockingMaster && !isEdit) {
+          pills.push('<span class="px-1.5 py-0.5 rounded-md bg-rose-500/25 border border-rose-500/40 text-[9px] font-bold text-rose-200 flex items-center gap-0.5">🔒</span>');
+        }
+        if (pills.length === 0) return '';
+        return '<div class="flex items-center gap-1 flex-wrap pointer-events-none">' + pills.join('') + '</div>';
+      }
+
+      function createControlElement(ctrl) {
+        const theme = COLOR_THEMES[ctrl.color] || COLOR_THEMES.cyan;
+        const isEdit = appState.mode === 'edit';
+        const dims = getControlDimensions(ctrl);
+        const blockingMaster = getBlockingMaster(ctrl);
+        const isLocked = !isEdit && Boolean(blockingMaster);
+
+        const el = document.createElement('div');
+        el.className = 'control-item absolute select-none rounded-2xl border backdrop-blur-sm shadow-xl ' +
+          (isEdit
+            ? 'cursor-grab active:cursor-grabbing border-dashed border-slate-500/80 bg-slate-900/90'
+            : ('cursor-pointer ' + theme.border + ' bg-slate-900/95')) +
+          (isLocked ? ' is-locked' : '');
+        el.style.left = ctrl.x + 'px';
+        el.style.top = ctrl.y + 'px';
+        el.style.width = dims.w + 'px';
+        el.style.height = dims.h + 'px';
+        el.dataset.id = ctrl.id;
+
+        const editBadgeHtml = isEdit
+          ? '<div class="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-slate-800 border border-slate-600 text-cyan-300 flex items-center justify-center text-[11px] shadow-md pointer-events-none z-10">✎</div>'
+          : '';
+        const ruleBadgesHtml = buildRuleBadgesHtml(ctrl, blockingMaster, isEdit);
+
+        if (ctrl.type === 'joystick') {
+          el.classList.add('p-2.5', 'flex', 'flex-col', 'items-center', 'justify-between');
+          el.innerHTML =
+            editBadgeHtml +
+            '<div class="w-full flex items-center justify-between gap-1 px-0.5">' +
+              '<span class="text-[11px] font-bold text-white truncate">' + escapeHtml(ctrl.label) + '</span>' +
+              '<span class="joy-dir-label text-[9px] font-mono font-semibold text-slate-400 shrink-0">' + (isLocked ? '🔒' : 'DUR') + '</span>' +
+            '</div>' +
+            '<div class="ps-joystick-well relative rounded-full border border-slate-700/80 flex items-center justify-center shrink-0" style="width:' + dims.well + 'px;height:' + dims.well + 'px;">' +
+              '<svg class="joy-glow-svg absolute inset-0 w-full h-full pointer-events-none opacity-0 transition-opacity duration-150" viewBox="0 0 100 100">' +
+                '<path class="joy-glow-arc" d="" fill="none" stroke="' + theme.hex + '" stroke-width="5" stroke-linecap="round" style="filter: drop-shadow(0 0 5px ' + theme.hex + ');" />' +
+              '</svg>' +
+              '<span class="joy-tick-up absolute top-1.5 left-1/2 -translate-x-1/2 text-[8px] font-bold text-slate-500 transition-colors pointer-events-none">▲</span>' +
+              '<span class="joy-tick-down absolute bottom-1.5 left-1/2 -translate-x-1/2 text-[8px] font-bold text-slate-500 transition-colors pointer-events-none">▼</span>' +
+              '<span class="joy-tick-left absolute left-1.5 top-1/2 -translate-y-1/2 text-[8px] font-bold text-slate-500 transition-colors pointer-events-none">◀</span>' +
+              '<span class="joy-tick-right absolute right-1.5 top-1/2 -translate-y-1/2 text-[8px] font-bold text-slate-500 transition-colors pointer-events-none">▶</span>' +
+              '<div class="absolute rounded-full border border-slate-800/80 pointer-events-none" style="width:52%;height:52%;"></div>' +
+              '<div class="ps-joystick-cap spring-back relative rounded-full border border-slate-600/60 flex items-center justify-center pointer-events-none" style="width:' + dims.cap + 'px;height:' + dims.cap + 'px;">' +
+                '<div class="ps-joystick-cap-inner rounded-full border border-slate-700/70" style="width:68%;height:68%;"></div>' +
+              '</div>' +
+            '</div>' +
+            '<div class="text-[9px] font-mono ' + theme.text + ' opacity-75 truncate w-full text-center">' +
+              '▲' + escapeHtml(ctrl.cmdUp || '') + ' ▼' + escapeHtml(ctrl.cmdDown || '') +
+            '</div>';
+        } else if (ctrl.type === 'slider') {
+          const isHorizontal = ctrl.orientation === 'horizontal';
+          const ratio = typeof ctrl.sliderRatio === 'number' ? ctrl.sliderRatio : 0.5;
+          const pct = Math.round(ratio * 100) + '%';
+
+          if (isHorizontal) {
+            el.classList.add('p-2.5', 'flex', 'flex-col', 'justify-between');
+            el.innerHTML =
+              editBadgeHtml +
+              '<div class="flex items-center justify-between gap-1">' +
+                '<span class="text-xs font-bold text-white truncate">' + escapeHtml(ctrl.label) + '</span>' +
+                '<span class="slider-zone-label text-[10px] font-mono font-semibold text-slate-400">' + (isLocked ? '🔒' : 'MERKEZ') + '</span>' +
+              '</div>' +
+              '<div class="slider-track relative h-10 w-full my-1 rounded-full bg-slate-950 border border-slate-800 shadow-inner flex items-center justify-between px-2.5">' +
+                '<span class="text-[9px] font-mono text-slate-500 pointer-events-none">◀</span>' +
+                '<span class="h-4 w-0.5 rounded bg-slate-700 pointer-events-none"></span>' +
+                '<span class="text-[9px] font-mono text-slate-500 pointer-events-none">▶</span>' +
+                '<div class="slider-thumb spring-back absolute top-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full ' + theme.bg + ' border-2 border-white/30 shadow-lg flex items-center justify-center pointer-events-none" style="left: ' + pct + ';">' +
+                  '<div class="h-4 w-1 rounded-full bg-white/75"></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="text-[9px] font-mono ' + theme.text + ' opacity-80 text-center truncate">' + escapeHtml(ctrl.cmdOff) + ' / ' + escapeHtml(ctrl.cmdCenter || '-') + ' / ' + escapeHtml(ctrl.cmdOn) + '</div>';
+          } else {
+            el.classList.add('p-2.5', 'flex', 'flex-col', 'items-center', 'justify-between');
+            el.innerHTML =
+              editBadgeHtml +
+              '<div class="w-full text-center">' +
+                '<div class="text-xs font-bold text-white truncate">' + escapeHtml(ctrl.label) + '</div>' +
+                '<div class="text-[9px] font-mono ' + theme.text + ' opacity-80 truncate">' + escapeHtml(ctrl.cmdOn) + ' / ' + escapeHtml(ctrl.cmdCenter || '-') + ' / ' + escapeHtml(ctrl.cmdOff) + '</div>' +
+              '</div>' +
+              '<div class="slider-track relative w-11 flex-1 my-1.5 rounded-full bg-slate-950 border border-slate-800 shadow-inner flex flex-col items-center justify-between py-2">' +
+                '<span class="text-[9px] font-mono text-slate-500 pointer-events-none">▲</span>' +
+                '<span class="w-4 h-0.5 rounded bg-slate-700 pointer-events-none"></span>' +
+                '<span class="text-[9px] font-mono text-slate-500 pointer-events-none">▼</span>' +
+                '<div class="slider-thumb spring-back absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-9 h-9 rounded-full ' + theme.bg + ' border-2 border-white/30 shadow-lg flex items-center justify-center pointer-events-none" style="top: ' + pct + ';">' +
+                  '<div class="w-4 h-1 rounded-full bg-white/75"></div>' +
+                '</div>' +
+              '</div>' +
+              '<div class="slider-zone-label text-[10px] font-mono font-semibold text-slate-400">' + (isLocked ? '🔒' : 'MERKEZ') + '</div>';
+          }
+        } else if (ctrl.type === 'toggle') {
+          const isOn = Boolean(ctrl.state);
+          el.classList.add('p-2.5', 'flex', 'flex-col', 'justify-between');
+          if (!isEdit && isOn && !isLocked) el.classList.add(theme.glow, theme.soft);
+          el.innerHTML =
+            editBadgeHtml +
+            '<div class="flex items-start justify-between gap-1.5">' +
+              (ruleBadgesHtml || '<span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Anahtar</span>') +
+              '<span class="toggle-led w-3 h-3 rounded-full shrink-0 mt-0.5 transition-all ' +
+                (isOn ? (theme.bg + ' shadow-[0_0_10px_currentColor]') : 'bg-slate-700') +
+              '"></span>' +
+            '</div>' +
+            '<div>' +
+              '<div class="text-sm font-bold text-white truncate">' + escapeHtml(ctrl.label) + '</div>' +
+              '<div class="flex items-center justify-between mt-0.5 gap-1">' +
+                '<span class="toggle-status text-[10px] font-semibold shrink-0 ' + (isOn ? theme.text : 'text-slate-500') + '">' + (isOn ? 'AÇIK' : 'KAPALI') + '</span>' +
+                '<span class="text-[9px] font-mono text-slate-400 truncate">' + escapeHtml(ctrl.cmdOn) + ' / ' + escapeHtml(ctrl.cmdOff) + '</span>' +
+              '</div>' +
+            '</div>';
+        } else {
+          el.classList.add('p-2.5', 'flex', 'flex-col', 'justify-between');
+          const cmdSummary = ctrl.cmdOff ? (ctrl.cmdOn + ' / ' + ctrl.cmdOff) : ctrl.cmdOn;
+          el.innerHTML =
+            editBadgeHtml +
+            '<div class="flex items-start justify-between gap-1.5">' +
+              (ruleBadgesHtml || '<span class="text-[10px] font-mono uppercase tracking-wider text-slate-400">Anlık</span>') +
+              '<span class="w-2.5 h-2.5 rounded-full shrink-0 mt-0.5 ' + theme.bg + ' opacity-80"></span>' +
+            '</div>' +
+            '<div>' +
+              '<div class="text-sm font-bold text-white truncate">' + escapeHtml(ctrl.label) + '</div>' +
+              '<div class="flex items-center justify-between mt-0.5 gap-1">' +
+                '<span class="text-[9px] font-mono ' + theme.text + ' truncate">' + escapeHtml(cmdSummary || '') + '</span>' +
+              '</div>' +
+            '</div>';
+        }
+
+        if (isEdit) bindEditModeEvents(el, ctrl);
+        else bindPlayModeEvents(el, ctrl, theme, blockingMaster);
+
+        return el;
+      }
+
+            // --- TASARIM MODU ---
+
+      function bindEditModeEvents(el, ctrl) {
+        let startX = 0, startY = 0;
+        let origX = ctrl.x, origY = ctrl.y;
+        let preDragSnapshot = null;
+        let hasMoved = false;
+
+        el.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          try { el.setPointerCapture(e.pointerId); } catch (err) {}
+          startX = e.clientX;
+          startY = e.clientY;
+          origX = ctrl.x;
+          origY = ctrl.y;
+          preDragSnapshot = deepClone(appState.controls);
+          hasMoved = false;
+          el.classList.add('is-dragging');
+        });
+
+        el.addEventListener('pointermove', (e) => {
+          if (!el.classList.contains('is-dragging')) return;
+          e.stopPropagation();
+          const dx = (e.clientX - startX) / zoom;
+          const dy = (e.clientY - startY) / zoom;
+          if (Math.hypot(dx, dy) > 6) hasMoved = true;
+
+          if (hasMoved) {
+            const maxX = Math.max(0, CANVAS_W - el.offsetWidth);
+            const maxY = Math.max(0, CANVAS_H - el.offsetHeight);
+            let nextX = origX + dx;
+            let nextY = origY + dy;
+
+            if (appState.settings.snapToGrid) {
+              nextX = Math.round(nextX / GRID_SIZE) * GRID_SIZE;
+              nextY = Math.round(nextY / GRID_SIZE) * GRID_SIZE;
+            }
+            nextX = Math.max(0, Math.min(maxX, Math.round(nextX)));
+            nextY = Math.max(0, Math.min(maxY, Math.round(nextY)));
+
+            el.style.left = nextX + 'px';
+            el.style.top = nextY + 'px';
+            ctrl.x = nextX;
+            ctrl.y = nextY;
+          }
+        });
+
+        const finishDrag = (e) => {
+          if (!el.classList.contains('is-dragging')) return;
+          e.stopPropagation();
+          try {
+            if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+          } catch (err) {}
+          el.classList.remove('is-dragging');
+
+          if (hasMoved) {
+            if (ctrl.x !== origX || ctrl.y !== origY) {
+              pushHistorySnapshot(preDragSnapshot);
+              saveControls();
+            }
+          } else {
+            openEditModal(ctrl);
+          }
+        };
+
+        el.addEventListener('pointerup', finishDrag);
+        el.addEventListener('pointercancel', finishDrag);
+      }
+
+
+        
+
+      // --- KONTROL MODU ---
+
+      function handleLockedTap(el, ctrl, blockingMaster) {
+        triggerShake(el);
+        triggerHaptic([25, 45, 25]);
+        sendSerial('', 'Kilitli: "' + ctrl.label + '" için "' + blockingMaster.label + '" açık olmalı', 'blocked');
+      }
+
+      function bindPlayModeEvents(el, ctrl, theme, blockingMaster) {
+        if (blockingMaster) {
+          el.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            handleLockedTap(el, ctrl, blockingMaster);
+          });
+          return;
+        }
+
+        if (ctrl.type === 'joystick') {
+          const well = el.querySelector('.ps-joystick-well');
+          const cap = el.querySelector('.ps-joystick-cap');
+          const dirLabel = el.querySelector('.joy-dir-label');
+          const glowSvg = el.querySelector('.joy-glow-svg');
+          const glowArc = el.querySelector('.joy-glow-arc');
+          const ticks = {
+            up: el.querySelector('.joy-tick-up'),
+            down: el.querySelector('.joy-tick-down'),
+            left: el.querySelector('.joy-tick-left'),
+            right: el.querySelector('.joy-tick-right'),
+          };
+          const ARC_PATHS = {
+            up:    'M 17.5 17.5 A 46 46 0 0 1 82.5 17.5',
+            right: 'M 82.5 17.5 A 46 46 0 0 1 82.5 82.5',
+            down:  'M 82.5 82.5 A 46 46 0 0 1 17.5 82.5',
+            left:  'M 17.5 82.5 A 46 46 0 0 1 17.5 17.5',
+          };
+          const DIR_META = {
+            up:     { label: 'YUKARI', cmd: ctrl.cmdUp || '' },
+            down:   { label: 'AŞAĞI',  cmd: ctrl.cmdDown || '' },
+            left:   { label: 'SOL',    cmd: ctrl.cmdLeft || '' },
+            right:  { label: 'SAĞ',    cmd: ctrl.cmdRight || '' },
+            center: { label: 'DUR',    cmd: ctrl.cmdCenter !== undefined ? ctrl.cmdCenter : '' },
+          };
+
+          let activeDir = 'center';
+          let isGrabbed = false;
+
+          const updateVisualDirection = (dir) => {
+            Object.keys(ticks).forEach((k) => {
+              const tickEl = ticks[k];
+              if (!tickEl) return;
+              const posClass =
+                k === 'up' ? 'top-1.5 left-1/2 -translate-x-1/2' :
+                k === 'down' ? 'bottom-1.5 left-1/2 -translate-x-1/2' :
+                k === 'left' ? 'left-1.5 top-1/2 -translate-y-1/2' :
+                'right-1.5 top-1/2 -translate-y-1/2';
+              tickEl.className = k === dir
+                ? ('joy-tick-' + k + ' absolute ' + posClass + ' text-[9px] font-bold ' + theme.text + ' scale-125 transition-all pointer-events-none')
+                : ('joy-tick-' + k + ' absolute ' + posClass + ' text-[8px] font-bold text-slate-500 transition-all pointer-events-none');
+            });
+
+            if (dir === 'center') {
+              glowSvg.classList.add('opacity-0');
+              glowSvg.classList.remove('opacity-100');
+              el.classList.remove(theme.glow);
+              dirLabel.textContent = 'DUR';
+              dirLabel.className = 'joy-dir-label text-[9px] font-mono font-semibold text-slate-400 shrink-0';
+            } else {
+              glowArc.setAttribute('d', ARC_PATHS[dir]);
+              glowSvg.classList.remove('opacity-0');
+              glowSvg.classList.add('opacity-100');
+              el.classList.add(theme.glow);
+              dirLabel.textContent = DIR_META[dir].label;
+              dirLabel.className = 'joy-dir-label text-[9px] font-mono font-semibold ' + theme.text + ' shrink-0';
+            }
+          };
+
+          const updateStickFromPointer = (clientX, clientY) => {
+            const rect = well.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const maxR = Math.max(8, (rect.width - cap.offsetWidth) / 2 - 2);
+            const deadzone = maxR * 0.25;
+
+            let dx = clientX - cx;
+            let dy = clientY - cy;
+            const dist = Math.hypot(dx, dy);
+
+            if (dist > maxR && dist > 0) {
+              const scale = maxR / dist;
+              dx *= scale;
+              dy *= scale;
+            }
+            cap.style.transform = 'translate3d(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px, 0)';
+
+            let nextDir = 'center';
+            if (dist > deadzone) {
+              const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+              if (deg >= -45 && deg < 45) nextDir = 'right';
+              else if (deg >= 45 && deg < 135) nextDir = 'down';
+              else if (deg >= -135 && deg < -45) nextDir = 'up';
+              else nextDir = 'left';
             }
 
-            @SuppressLint("MissingPermission")
-            @Override
-            public void onConnectionStateChanged(BluetoothDevice device, int newState) {
-                if (newState == BluetoothProfile.STATE_CONNECTED) {
-                    synchronized (stateLock) {
-                        hostDevice = device;
-                        connectedAddress = device != null ? device.getAddress() : null;
-                        state = State.CONNECTED;
-                    }
-                    String name = (device != null && device.getName() != null) ? device.getName() : connectedAddress;
-                    notifyState(State.CONNECTED);
-                    Listener l = listener;
-                    if (l != null) l.onConnected(name, connectedAddress);
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    teardown(DisconnectReason.CONNECTION_LOST, "HID bağlantısı kapandı.");
+            if (nextDir !== activeDir) {
+              activeDir = nextDir;
+              updateVisualDirection(activeDir);
+              triggerHaptic(activeDir === 'center' ? 10 : 16);
+              sendSerial(DIR_META[activeDir].cmd, ctrl.label + ' (' + DIR_META[activeDir].label + ')');
+            }
+          };
+
+          well.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            isGrabbed = true;
+            try { well.setPointerCapture(e.pointerId); } catch (err) {}
+            cap.classList.remove('spring-back');
+            updateStickFromPointer(e.clientX, e.clientY);
+          });
+
+          well.addEventListener('pointermove', (e) => {
+            if (!isGrabbed) return;
+            updateStickFromPointer(e.clientX, e.clientY);
+          });
+
+          const releaseStick = (e) => {
+            if (!isGrabbed) return;
+            isGrabbed = false;
+            try {
+              if (well.hasPointerCapture && well.hasPointerCapture(e.pointerId)) well.releasePointerCapture(e.pointerId);
+            } catch (err) {}
+            cap.classList.add('spring-back');
+            cap.style.transform = 'translate3d(0px, 0px, 0px)';
+
+            if (activeDir !== 'center') {
+              activeDir = 'center';
+              updateVisualDirection('center');
+              sendSerial(DIR_META.center.cmd, ctrl.label + ' (DUR)');
+            }
+          };
+
+          well.addEventListener('pointerup', releaseStick);
+          well.addEventListener('pointercancel', releaseStick);
+          return;
+        }
+
+        if (ctrl.type === 'momentary') {
+          let isPressed = false;
+          el.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            try { el.setPointerCapture(e.pointerId); } catch (err) {}
+            if (isPressed) return;
+            isPressed = true;
+            el.classList.add('is-pressed', theme.glow, theme.soft);
+            triggerHaptic(18);
+            sendSerial(ctrl.cmdOn, ctrl.label);
+          });
+
+          const release = (e) => {
+            if (!isPressed) return;
+            isPressed = false;
+            try {
+              if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+            } catch (err) {}
+            el.classList.remove('is-pressed', theme.glow, theme.soft);
+            sendSerial(ctrl.cmdOff, ctrl.label);
+          };
+
+          el.addEventListener('pointerup', release);
+          el.addEventListener('pointercancel', release);
+          return;
+        }
+
+        if (ctrl.type === 'toggle') {
+          el.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            if (!ctrl.state) {
+              const normGroup = (ctrl.groupName || '').trim().toLowerCase();
+              const myPriority = Number.isFinite(Number(ctrl.priority)) ? Number(ctrl.priority) : 1;
+
+              if (normGroup) {
+                const activePeers = appState.controls.filter(
+                  (other) =>
+                    other.id !== ctrl.id && other.type === 'toggle' && other.state &&
+                    (other.groupName || '').trim().toLowerCase() === normGroup
+                );
+                const higherBlocker = activePeers.find((other) => {
+                  const otherP = Number.isFinite(Number(other.priority)) ? Number(other.priority) : 1;
+                  return otherP > myPriority;
+                });
+                if (higherBlocker) {
+                  const blockerP = Number.isFinite(Number(higherBlocker.priority)) ? Number(higherBlocker.priority) : 1;
+                  triggerShake(el);
+                  triggerHaptic([28, 45, 28]);
+                  sendSerial('', 'Engellendi: ' + higherBlocker.label + ' (Öncelik ' + blockerP + ') aktif', 'blocked');
+                  return;
                 }
+                activePeers.forEach((peer) => {
+                  peer.state = false;
+                  sendSerial(peer.cmdOff, peer.label + ' (' + ctrl.label + ' tarafından kapatıldı)', 'auto-off');
+                });
+              }
+
+              ctrl.state = true;
+              triggerHaptic(20);
+              sendSerial(ctrl.cmdOn, ctrl.label);
+              saveControls();
+              renderWorkspace();
+            } else {
+              ctrl.state = false;
+              triggerHaptic(16);
+              sendSerial(ctrl.cmdOff, ctrl.label);
+              cascadeTurnOffDependents(ctrl);
+              saveControls();
+              renderWorkspace();
             }
-        } : null;
-
-    private void teardown(DisconnectReason reason, String msg) {
-        boolean wasActive;
-        synchronized (stateLock) {
-            wasActive = (state != State.DISCONNECTED);
-            state = State.DISCONNECTED;
-            hostDevice = null;
-            connectedAddress = null;
-            activeKeys.clear();
-            activeModifiers = 0;
-            activeMouseButtons = 0;
+          });
+          return;
         }
-        if (wasActive) {
-            notifyState(State.DISCONNECTED);
-            Listener l = listener;
-            if (l != null) l.onDisconnected(reason, msg);
+
+        if (ctrl.type === 'slider') {
+          const track = el.querySelector('.slider-track');
+          const thumb = el.querySelector('.slider-thumb');
+          const zoneLabel = el.querySelector('.slider-zone-label');
+          const isHorizontal = ctrl.orientation === 'horizontal';
+          const isSpring = ctrl.springReturn !== false;
+          let currentZone = 'center';
+          let isSliding = false;
+
+          const updateFromPointer = (clientX, clientY) => {
+            const rect = track.getBoundingClientRect();
+            const pad = 18;
+            let ratio = 0.5;
+
+            if (isHorizontal) {
+              const usable = Math.max(1, rect.width - pad * 2);
+              const rel = Math.max(0, Math.min(usable, clientX - rect.left - pad));
+              ratio = rel / usable;
+              thumb.style.left = (pad + rel) + 'px';
+            } else {
+              const usable = Math.max(1, rect.height - pad * 2);
+              const rel = Math.max(0, Math.min(usable, clientY - rect.top - pad));
+              ratio = rel / usable;
+              thumb.style.top = (pad + rel) + 'px';
+            }
+
+            ctrl.sliderRatio = ratio;
+            let nextZone = 'center';
+            if (isHorizontal) {
+              if (ratio > 0.65) nextZone = 'positive';
+              else if (ratio < 0.35) nextZone = 'negative';
+            } else {
+              if (ratio < 0.35) nextZone = 'positive';
+              else if (ratio > 0.65) nextZone = 'negative';
+            }
+
+            if (nextZone !== currentZone) {
+              currentZone = nextZone;
+              triggerHaptic(12);
+              if (currentZone === 'positive') {
+                zoneLabel.textContent = isHorizontal ? 'SAĞ' : 'İLERİ';
+                zoneLabel.className = 'slider-zone-label text-[10px] font-mono font-semibold ' + theme.text;
+                el.classList.add(theme.glow);
+                sendSerial(ctrl.cmdOn, ctrl.label);
+              } else if (currentZone === 'negative') {
+                zoneLabel.textContent = isHorizontal ? 'SOL' : 'GERİ';
+                zoneLabel.className = 'slider-zone-label text-[10px] font-mono font-semibold text-amber-400';
+                el.classList.add(theme.glow);
+                sendSerial(ctrl.cmdOff, ctrl.label);
+              } else {
+                zoneLabel.textContent = 'MERKEZ';
+                zoneLabel.className = 'slider-zone-label text-[10px] font-mono font-semibold text-slate-400';
+                el.classList.remove(theme.glow);
+                sendSerial(ctrl.cmdCenter, ctrl.label);
+              }
+            }
+          };
+
+          el.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            isSliding = true;
+            try { el.setPointerCapture(e.pointerId); } catch (err) {}
+            thumb.classList.remove('spring-back');
+            updateFromPointer(e.clientX, e.clientY);
+          });
+
+          el.addEventListener('pointermove', (e) => {
+            if (!isSliding) return;
+            updateFromPointer(e.clientX, e.clientY);
+          });
+
+          const onRelease = (e) => {
+            if (!isSliding) return;
+            isSliding = false;
+            try {
+              if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
+            } catch (err) {}
+
+            if (isSpring) {
+              thumb.classList.add('spring-back');
+              if (isHorizontal) thumb.style.left = '50%';
+              else thumb.style.top = '50%';
+              ctrl.sliderRatio = 0.5;
+              el.classList.remove(theme.glow);
+              zoneLabel.textContent = 'MERKEZ';
+              zoneLabel.className = 'slider-zone-label text-[10px] font-mono font-semibold text-slate-400';
+
+              if (currentZone !== 'center') {
+                currentZone = 'center';
+                sendSerial(ctrl.cmdCenter, ctrl.label);
+              }
+            } else {
+              saveControls();
+            }
+          };
+
+          el.addEventListener('pointerup', onRelease);
+          el.addEventListener('pointercancel', onRelease);
         }
-    }
+      }
 
-    private static byte clampByte(int v) {
-        return (byte) Math.max(-127, Math.min(127, v));
-    }
+      // --- ÇEKMECE, ŞABLONLAR VE HID HAZIR DÜZENLERİ ---
 
-    private static void sleepQuietly(long ms) {
-        try { Thread.sleep(ms); } catch (InterruptedException ignored) { }
-    }
+      function renderHidPresets() {
+        hidPresetList.innerHTML = '';
+        HID_PRESETS.forEach((preset) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'w-full p-3 rounded-xl bg-violet-500/10 hover:bg-violet-500/20 border border-violet-500/25 text-left transition-colors';
+          btn.innerHTML =
+            '<div class="flex items-center justify-between gap-2">' +
+              '<span class="text-xs font-semibold text-violet-200">' + escapeHtml(preset.name) + '</span>' +
+              '<span class="px-1.5 py-0.5 rounded bg-violet-500/20 text-[9px] font-mono text-violet-300">Yükle</span>' +
+            '</div>' +
+            '<div class="text-[10px] text-slate-400 mt-0.5">' + escapeHtml(preset.desc) + '</div>';
+          btn.addEventListener('click', () => {
+            pushHistorySnapshot();
+            appState.controls = deepClone(preset.controls);
+            saveControls();
+            renderWorkspace();
+            closeDrawer();
+            triggerHaptic(18);
+            showToast('"' + preset.name + '" yüklendi');
+          });
+          hidPresetList.appendChild(btn);
+        });
+      }
 
-    private boolean hasConnectPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
-        return appContext.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
-    }
+      function openDrawer() {
+        renderTemplatesList();
+        renderHidPresets();
+        updateHardwareStatusUI();
+        drawerContainer.classList.remove('pointer-events-none');
+        drawerBackdrop.classList.remove('pointer-events-none', 'opacity-0');
+        drawerBackdrop.classList.add('opacity-100');
+        drawerPanel.classList.remove('-translate-x-full');
+      }
 
-    private void notifyState(State s) {
-        Listener l = listener;
-        if (l != null) l.onStateChanged(s);
-    }
+      function closeDrawer() {
+        drawerBackdrop.classList.add('opacity-0', 'pointer-events-none');
+        drawerBackdrop.classList.remove('opacity-100');
+        drawerPanel.classList.add('-translate-x-full');
+        setTimeout(() => { drawerContainer.classList.add('pointer-events-none'); }, 260);
+      }
 
-    private void notifyError(ErrorCode code, String msg) {
-        Listener l = listener;
-        if (l != null) l.onError(code, msg);
-    }
+      function renderTemplatesList() {
+        templateCountBadge.textContent = String(appState.templates.length);
+        templateList.innerHTML = '';
 
-    private void notifyReg(boolean reg) {
-        RegistrationListener rl = regListener;
-        if (rl != null) mainHandler.post(() -> rl.onRegistrationChanged(reg));
-    }
-}
+        if (appState.templates.length === 0) {
+          templateList.innerHTML =
+            '<div class="p-3 rounded-xl bg-slate-950/60 border border-slate-800/80 text-center text-xs text-slate-500">Henüz kayıtlı şablon yok.</div>';
+          return;
+        }
+
+        appState.templates.forEach((tpl) => {
+          const card = document.createElement('div');
+          card.className = 'p-3 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-slate-700 transition-colors space-y-2';
+          card.innerHTML =
+            '<div class="min-w-0">' +
+              '<div class="text-xs font-semibold text-white truncate">' + escapeHtml(tpl.name) + '</div>' +
+              '<div class="text-[10px] font-mono text-slate-400 mt-0.5 flex items-center gap-2">' +
+                '<span>' + escapeHtml(tpl.savedAt) + '</span><span>•</span><span>' + tpl.controls.length + ' kontrol</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="flex items-center gap-1.5 pt-0.5">' +
+              '<button type="button" data-action="load" data-id="' + escapeHtml(tpl.id) + '" class="flex-1 py-1.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold transition-colors">Yükle</button>' +
+              '<button type="button" data-action="delete" data-id="' + escapeHtml(tpl.id) + '" class="px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-400 text-[11px] font-semibold transition-colors">Sil</button>' +
+            '</div>';
+          templateList.appendChild(card);
+        });
+      }
+
+      saveTemplateForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = inputTemplateName.value.trim();
+        if (!name) return;
+
+        appState.templates.unshift({
+          id: 'tpl_' + Date.now(),
+          name: name,
+          savedAt: formatTurkishDateTime(new Date()),
+          controls: deepClone(appState.controls),
+        });
+        saveTemplates();
+        inputTemplateName.value = '';
+        renderTemplatesList();
+        triggerHaptic(18);
+        showToast('"' + name + '" şablonu kaydedildi');
+      });
+
+      templateList.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-action]');
+        if (!btn) return;
+        const tpl = appState.templates.find((t) => t.id === btn.dataset.id);
+        if (!tpl) return;
+
+        if (btn.dataset.action === 'load') {
+          pushHistorySnapshot();
+          appState.controls = deepClone(tpl.controls);
+          saveControls();
+          renderWorkspace();
+          closeDrawer();
+          triggerHaptic(16);
+          showToast('"' + tpl.name + '" yüklendi');
+        } else if (btn.dataset.action === 'delete') {
+          openConfirmModal(
+            'Şablonu Sil',
+            '"' + tpl.name + '" şablonunu kalıcı olarak silmek istediğinize emin misiniz?',
+            'Şablonu Sil',
+            () => {
+              appState.templates = appState.templates.filter((t) => t.id !== tpl.id);
+              saveTemplates();
+              renderTemplatesList();
+              showToast('Şablon silindi');
+            }
+          );
+        }
+      });
+
+      // --- KONTROL EKLE / DÜZENLE MODALI ---
+
+      function renderColorPicker() {
+        colorPicker.innerHTML = '';
+        Object.keys(COLOR_THEMES).forEach((key) => {
+          const theme = COLOR_THEMES[key];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.title = theme.name;
+          btn.className = 'w-7 h-7 rounded-full transition-transform ' +
+            (appState.selectedColor === key ? 'ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110' : 'opacity-70 hover:opacity-100');
+          btn.style.backgroundColor = theme.swatch;
+          btn.addEventListener('click', () => {
+            appState.selectedColor = key;
+            renderColorPicker();
+          });
+          colorPicker.appendChild(btn);
+        });
+      }
+
+      function populateMasterSelect(excludeId, selectedMasterId) {
+        fieldMasterId.innerHTML = '<option value="">Yok (Bağımsız Çalışır)</option>';
+        const toggles = appState.controls.filter((c) => c.type === 'toggle' && c.id !== excludeId);
+        toggles.sort((a, b) => Number(Boolean(b.isMaster)) - Number(Boolean(a.isMaster)));
+        toggles.forEach((t) => {
+          const opt = document.createElement('option');
+          opt.value = t.id;
+          opt.textContent = t.isMaster ? ('★ ' + t.label + ' (Ana Şalter)') : t.label;
+          if (t.id === selectedMasterId) opt.selected = true;
+          fieldMasterId.appendChild(opt);
+        });
+      }
+
+      function updateFormFieldsByType(type) {
+        const isSlider = type === 'slider';
+        const isJoystick = type === 'joystick';
+        const isToggle = type === 'toggle';
+
+        sliderOptionsWrap.classList.toggle('hidden', !isSlider);
+        standardCmdsWrap.classList.toggle('hidden', isJoystick);
+        joystickCmdsWrap.classList.toggle('hidden', !isJoystick);
+        wrapCmdCenter.classList.toggle('hidden', !isSlider);
+
+        masterToggleOption.classList.toggle('hidden', !isToggle);
+        groupPriorityWrap.classList.toggle('hidden', !isToggle);
+
+        fieldCmdOn.required = !isJoystick;
+        fieldCmdOff.required = isToggle || isSlider;
+        fieldCmdCenter.required = isSlider;
+        fieldCmdUp.required = isJoystick;
+        fieldCmdDown.required = isJoystick;
+        fieldCmdLeft.required = isJoystick;
+        fieldCmdRight.required = isJoystick;
+
+        if (type === 'momentary') {
+          labelCmdOn.textContent = 'Basılınca Gönder';
+          labelCmdOff.textContent = 'Bırakılınca (Opsiyonel)';
+        } else if (type === 'toggle') {
+          labelCmdOn.textContent = 'Açık Komutu';
+          labelCmdOff.textContent = 'Kapalı Komutu';
+        } else if (isSlider) {
+          const checkedOrient = controlForm.querySelector('input[name="sliderOrientation"]:checked');
+          const orientation = checkedOrient ? checkedOrient.value : 'vertical';
+          labelCmdOn.textContent = orientation === 'horizontal' ? 'Sağ Komutu' : 'İleri (Yukarı)';
+          labelCmdOff.textContent = orientation === 'horizontal' ? 'Sol Komutu' : 'Geri (Aşağı)';
+        }
+      }
+
+      function openEditModal(ctrl) {
+        if (ctrl) {
+          editModalTitle.textContent = 'Kontrolü Düzenle';
+          fieldId.value = ctrl.id;
+          fieldLabel.value = ctrl.label;
+          fieldCmdOn.value = ctrl.cmdOn !== undefined ? ctrl.cmdOn : '';
+          fieldCmdOff.value = ctrl.cmdOff !== undefined ? ctrl.cmdOff : '';
+          fieldCmdCenter.value = ctrl.cmdCenter !== undefined ? ctrl.cmdCenter : 's';
+          fieldSpringReturn.checked = ctrl.springReturn !== false;
+          fieldCmdUp.value = ctrl.cmdUp || 'i';
+          fieldCmdDown.value = ctrl.cmdDown || 'g';
+          fieldCmdLeft.value = ctrl.cmdLeft || 'a';
+          fieldCmdRight.value = ctrl.cmdRight || 'd';
+          fieldCmdJoyStop.value = ctrl.cmdCenter !== undefined ? ctrl.cmdCenter : '';
+          fieldIsMaster.checked = Boolean(ctrl.isMaster);
+          fieldGroupName.value = ctrl.groupName || '';
+          fieldPriority.value = Number.isFinite(Number(ctrl.priority)) ? Number(ctrl.priority) : 1;
+          populateMasterSelect(ctrl.id, ctrl.masterId || '');
+          appState.selectedColor = ctrl.color || 'cyan';
+
+          const typeRadio = controlForm.querySelector('input[name="controlType"][value="' + ctrl.type + '"]');
+          if (typeRadio) typeRadio.checked = true;
+          const sizeRadio = controlForm.querySelector('input[name="controlSize"][value="' + (ctrl.size || 'md') + '"]');
+          if (sizeRadio) sizeRadio.checked = true;
+          const orientRadio = controlForm.querySelector('input[name="sliderOrientation"][value="' + (ctrl.orientation || 'vertical') + '"]');
+          if (orientRadio) orientRadio.checked = true;
+
+          updateFormFieldsByType(ctrl.type);
+          btnDeleteControl.classList.remove('hidden');
+        } else {
+          editModalTitle.textContent = 'Yeni Kontrol Ekle';
+          fieldId.value = '';
+          fieldLabel.value = '';
+          fieldCmdOn.value = hwState.bt.mode === 'hid' ? 'MEDIA:PLAY_PAUSE' : '1';
+          fieldCmdOff.value = hwState.bt.mode === 'hid' ? '' : '0';
+          fieldCmdCenter.value = '0';
+          fieldSpringReturn.checked = true;
+          fieldCmdUp.value = hwState.bt.mode === 'hid' ? 'KEY:UP' : 'i';
+          fieldCmdDown.value = hwState.bt.mode === 'hid' ? 'KEY:DOWN' : 'g';
+          fieldCmdLeft.value = hwState.bt.mode === 'hid' ? 'KEY:LEFT' : 'a';
+          fieldCmdRight.value = hwState.bt.mode === 'hid' ? 'KEY:RIGHT' : 'd';
+          fieldCmdJoyStop.value = hwState.bt.mode === 'hid' ? '' : '0';
+          fieldIsMaster.checked = false;
+          fieldGroupName.value = '';
+          fieldPriority.value = 1;
+          populateMasterSelect('', '');
+          appState.selectedColor = hwState.bt.mode === 'hid' ? 'violet' : 'cyan';
+
+          const defType = hwState.bt.mode === 'hid' ? 'momentary' : 'joystick';
+          controlForm.querySelector('input[name="controlType"][value="' + defType + '"]').checked = true;
+          controlForm.querySelector('input[name="controlSize"][value="md"]').checked = true;
+          controlForm.querySelector('input[name="sliderOrientation"][value="vertical"]').checked = true;
+          updateFormFieldsByType(defType);
+          btnDeleteControl.classList.add('hidden');
+        }
+        renderColorPicker();
+        editModal.classList.remove('hidden');
+      }
+
+      function closeEditModal() { editModal.classList.add('hidden'); }
+
+      controlForm.querySelectorAll('input[name="controlType"]').forEach((r) => {
+        r.addEventListener('change', (e) => updateFormFieldsByType(e.target.value));
+      });
+      controlForm.querySelectorAll('input[name="sliderOrientation"]').forEach((r) => {
+        r.addEventListener('change', () => {
+          const checkedType = controlForm.querySelector('input[name="controlType"]:checked');
+          if (checkedType) updateFormFieldsByType(checkedType.value);
+        });
+      });
+
+      controlForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const id = fieldId.value;
+        const type = controlForm.querySelector('input[name="controlType"]:checked').value;
+        const size = controlForm.querySelector('input[name="controlSize"]:checked').value;
+        const orientation = controlForm.querySelector('input[name="sliderOrientation"]:checked').value;
+        const springReturn = fieldSpringReturn.checked;
+        const label = fieldLabel.value.trim() || 'Kontrol';
+
+        const cmdOn = fieldCmdOn.value.trim();
+        const cmdOff = fieldCmdOff.value.trim();
+        const cmdCenter = type === 'joystick' ? fieldCmdJoyStop.value.trim() : (type === 'slider' ? fieldCmdCenter.value.trim() : '');
+        const cmdUp = fieldCmdUp.value.trim() || 'i';
+        const cmdDown = fieldCmdDown.value.trim() || 'g';
+        const cmdLeft = fieldCmdLeft.value.trim() || 'a';
+        const cmdRight = fieldCmdRight.value.trim() || 'd';
+
+        const isMaster = type === 'toggle' ? fieldIsMaster.checked : false;
+        const masterId = fieldMasterId.value || '';
+        const groupName = type === 'toggle' ? fieldGroupName.value.trim() : '';
+        const parsedPriority = parseInt(fieldPriority.value, 10);
+        const priority = Number.isFinite(parsedPriority) && parsedPriority >= 1 ? parsedPriority : 1;
+
+        pushHistorySnapshot();
+
+        if (id) {
+          const existing = appState.controls.find((c) => c.id === id);
+          if (existing) {
+            Object.assign(existing, {
+              type, size, orientation, springReturn, label,
+              color: appState.selectedColor,
+              cmdOn, cmdOff, cmdCenter, cmdUp, cmdDown, cmdLeft, cmdRight,
+              isMaster, masterId: masterId === id ? '' : masterId, groupName, priority,
+            });
+          }
+          showToast('Kontrol güncellendi');
+        } else {
+          const offset = (appState.controls.length * 16) % 112;
+          appState.controls.push({
+            id: 'ctrl_' + Date.now(), type, size, orientation, springReturn, label,
+            color: appState.selectedColor, x: 16 + offset, y: 32 + offset,
+            cmdOn, cmdOff, cmdCenter, cmdUp, cmdDown, cmdLeft, cmdRight,
+            isMaster, masterId, groupName, priority, state: false, sliderRatio: 0.5,
+          });
+          showToast('Yeni kontrol eklendi');
+        }
+
+        saveControls();
+        renderWorkspace();
+        closeEditModal();
+      });
+
+      btnDeleteControl.addEventListener('click', () => {
+        const id = fieldId.value;
+        if (!id) return;
+        pushHistorySnapshot();
+        appState.controls = appState.controls
+          .filter((c) => c.id !== id)
+          .map((c) => (c.masterId === id ? Object.assign({}, c, { masterId: '' }) : c));
+        saveControls();
+        renderWorkspace();
+        closeEditModal();
+        showToast('Kontrol silindi');
+      });
+
+      // --- JSON DIŞA / İÇE AKTAR MODALI ---
+
+      function switchJsonTab(tab) {
+        const isExport = tab === 'export';
+        panelJsonExport.classList.toggle('hidden', !isExport);
+        panelJsonImport.classList.toggle('hidden', isExport);
+        tabJsonExport.className = isExport
+          ? 'flex-1 py-2 rounded-xl text-xs font-semibold bg-violet-600 text-white transition-all'
+          : 'flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 hover:text-white transition-all';
+        tabJsonImport.className = !isExport
+          ? 'flex-1 py-2 rounded-xl text-xs font-semibold bg-violet-600 text-white transition-all'
+          : 'flex-1 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-400 hover:text-white transition-all';
+        if (isExport) jsonExportOutput.value = JSON.stringify(appState.controls, null, 2);
+      }
+
+      function openJsonModal() {
+        closeDrawer();
+        switchJsonTab('export');
+        jsonImportInput.value = '';
+        jsonModal.classList.remove('hidden');
+      }
+      function closeJsonModal() { jsonModal.classList.add('hidden'); }
+
+      $('btnCopyJson').addEventListener('click', () => copyTextFallback(jsonExportOutput, 'JSON panoya kopyalandı'));
+      $('btnDownloadJson').addEventListener('click', () => {
+        if (safeDownloadFile(jsonExportOutput.value, 'leistick_sablon.json', 'application/json') === true) {
+          showToast('leistick_sablon.json indirildi');
+        }
+      });
+
+      $('btnApplyJsonImport').addEventListener('click', () => {
+        const raw = jsonImportInput.value.trim();
+        if (!raw) { showToast('Lütfen geçerli bir JSON yapıştırın'); return; }
+        try {
+          const parsed = JSON.parse(raw);
+          if (!Array.isArray(parsed) || !parsed.every((item) => item && typeof item === 'object' && item.type && item.label)) {
+            showToast('Geçersiz veya eksik kontrol alanları');
+            return;
+          }
+          pushHistorySnapshot();
+          appState.controls = parsed.map((c, idx) => ({
+            id: c.id || ('ctrl_imp_' + Date.now() + '_' + idx),
+            type: ['momentary', 'toggle', 'slider', 'joystick'].includes(c.type) ? c.type : 'momentary',
+            label: String(c.label).slice(0, 22),
+            color: COLOR_THEMES[c.color] ? c.color : 'cyan',
+            size: ['sm', 'md', 'lg'].includes(c.size) ? c.size : 'md',
+            orientation: c.orientation === 'horizontal' ? 'horizontal' : 'vertical',
+            springReturn: c.springReturn !== false,
+            x: Number.isFinite(c.x) ? c.x : 16,
+            y: Number.isFinite(c.y) ? c.y : 32,
+            cmdOn: c.cmdOn !== undefined ? String(c.cmdOn) : '1',
+            cmdOff: c.cmdOff !== undefined ? String(c.cmdOff) : '',
+            cmdCenter: c.cmdCenter !== undefined ? String(c.cmdCenter) : '',
+            cmdUp: c.cmdUp !== undefined ? String(c.cmdUp) : 'i',
+            cmdDown: c.cmdDown !== undefined ? String(c.cmdDown) : 'g',
+            cmdLeft: c.cmdLeft !== undefined ? String(c.cmdLeft) : 'a',
+            cmdRight: c.cmdRight !== undefined ? String(c.cmdRight) : 'd',
+            isMaster: Boolean(c.isMaster),
+            masterId: c.masterId ? String(c.masterId) : '',
+            groupName: c.groupName ? String(c.groupName).slice(0, 18) : '',
+            priority: Number.isFinite(Number(c.priority)) ? Number(c.priority) : 1,
+            state: Boolean(c.state),
+            sliderRatio: typeof c.sliderRatio === 'number' ? c.sliderRatio : 0.5,
+          }));
+          saveControls();
+          renderWorkspace();
+          closeJsonModal();
+          showToast('JSON başarıyla içe aktarıldı');
+        } catch (e) {
+          showToast('Geçersiz JSON formatı');
+        }
+      });
+
+      // --- OLAY DİNLEYİCİLERİ ---
+
+            // === TUVAL BOYUTU, PAN & PINCH-TO-ZOOM MOTORU ===
+      const CANVAS_W = 1400; // Normal telefon ekranının ~4 katı alan
+      const CANVAS_H = 1000;
+      const MAX_ZOOM = 1.25; // Maksimum %125 yakınlaştırma
+
+      let isScrollLocked = true;
+      let panX = 0;
+      let panY = 0;
+      let zoom = 1;
+
+      const canvasViewport = document.querySelector('.canvas-bg');
+      const canvasStage = document.getElementById('canvasStage');
+      const btnScrollLock = document.getElementById('btnScrollLock');
+    
+      function getMinZoom() {
+        if (!canvasViewport) return 0.3;
+        // Buton koyulabilecek tüm alan (1400x1000) ekrana sığana kadar uzaklaştır
+        return Math.min(
+          canvasViewport.clientWidth / CANVAS_W,
+          canvasViewport.clientHeight / CANVAS_H,
+          1
+        );
+      }
+
+      function clampPan() {
+        if (!canvasViewport) return;
+        const vpW = canvasViewport.clientWidth;
+        const vpH = canvasViewport.clientHeight;
+        const scaledW = CANVAS_W * zoom;
+        const scaledH = CANVAS_H * zoom;
+
+        if (scaledW <= vpW) {
+          panX = (vpW - scaledW) / 2;
+        } else {
+          panX = Math.min(0, Math.max(vpW - scaledW, panX));
+        }
+
+        if (scaledH <= vpH) {
+          panY = (vpH - scaledH) / 2;
+        } else {
+          panY = Math.min(0, Math.max(vpH - scaledH, panY));
+        }
+      }
+
+      function applyCanvasTransform() {
+        if (!canvasStage) return;
+        clampPan();
+        canvasStage.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`;
+      }
+
+      // Kilit Butonu: Kilitlenince panX, panY ve zoom SIFIRLANMAZ, olduğu yerde kalır
+      if (btnScrollLock) {
+        btnScrollLock.addEventListener('click', () => {
+          isScrollLocked = !isScrollLocked;
+          document.getElementById('iconLockClosed').classList.toggle('hidden', !isScrollLocked);
+          document.getElementById('iconLockOpen').classList.toggle('hidden', isScrollLocked);
+          btnScrollLock.classList.toggle('text-cyan-400', !isScrollLocked);
+          btnScrollLock.classList.toggle('border-cyan-500/50', !isScrollLocked);
+          btnScrollLock.classList.toggle('bg-cyan-500/15', !isScrollLocked);
+        });
+      }
+
+      // Tek Parmak Kaydırma + İki Parmak Yakınlaştırma/Uzaklaştırma (Sadece Kilit Açıkken)
+      const activePointers = new Map();
+      let lastPinchDist = null;
+      let lastPanPoint = null;
+
+      if (canvasViewport) {
+        canvasViewport.addEventListener('pointerdown', (e) => {
+          if (isScrollLocked) return;
+          // Bir kontrol butonunun üstünden başlandıysa tuvali kaydırma
+          if (e.target.closest('.control-item, [data-control-id], .ctrl')) return;
+
+          activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          canvasViewport.setPointerCapture(e.pointerId);
+
+          if (activePointers.size === 1) {
+            lastPanPoint = { x: e.clientX, y: e.clientY };
+            lastPinchDist = null;
+          } else if (activePointers.size === 2) {
+            const pts = Array.from(activePointers.values());
+            lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            lastPanPoint = null;
+          }      
+        });
+
+        canvasViewport.addEventListener('pointermove', (e) => {
+          if (isScrollLocked || !activePointers.has(e.pointerId)) return;
+          activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+          if (activePointers.size === 1 && lastPanPoint) {
+            panX += e.clientX - lastPanPoint.x;
+            panY += e.clientY - lastPanPoint.y;
+            lastPanPoint = { x: e.clientX, y: e.clientY };
+            applyCanvasTransform();
+          } else if (activePointers.size === 2) {
+            const pts = Array.from(activePointers.values());
+            const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+            if (lastPinchDist) {
+              const rect = canvasViewport.getBoundingClientRect();
+              const midX = (pts[0].x + pts[1].x) / 2 - rect.left;
+              const midY = (pts[0].y + pts[1].y) / 2 - rect.top;
+
+              const oldZoom = zoom;
+              const newZoom = Math.min(MAX_ZOOM, Math.max(getMinZoom(), oldZoom * (dist / lastPinchDist)));
+
+              // İki parmağın orta noktasını sabit tutarak yakınlaştır
+              panX = midX - ((midX - panX) / oldZoom) * newZoom;
+              panY = midY - ((midY - panY) / oldZoom) * newZoom;
+              zoom = newZoom;
+              applyCanvasTransform();
+            }
+            lastPinchDist = dist;
+          }
+         });
+
+        const endPointer = (e) => {
+            activePointers.delete(e.pointerId);
+          if (activePointers.size === 1) {
+            const p = Array.from(activePointers.values())[0];
+            lastPanPoint = { x: p.x, y: p.y };
+            lastPinchDist = null;
+          }else {
+            lastPanPoint = null;
+            lastPinchDist = null;
+          }
+        };
+
+        canvasViewport.addEventListener('pointerup', endPointer);
+        canvasViewport.addEventListener('pointercancel', endPointer);
+        window.addEventListener('resize', applyCanvasTransform);
+        applyCanvasTransform();
+      }
+
+
+
+      $('btnOpenDrawer').addEventListener('click', openDrawer);
+      $('btnCloseDrawer').addEventListener('click', closeDrawer);
+      drawerBackdrop.addEventListener('click', closeDrawer);
+
+      btnModePlay.addEventListener('click', () => setMode('play'));
+      btnModeEdit.addEventListener('click', () => setMode('edit'));
+      btnUndo.addEventListener('click', performUndo);
+      btnRedo.addEventListener('click', performRedo);
+
+      $('btnOpenHwModal').addEventListener('click', openHwModal);
+      $('btnDrawerOpenHw').addEventListener('click', openHwModal);
+      $('btnCloseHwModal').addEventListener('click', closeHwModal);
+      hwModal.addEventListener('click', (e) => { if (e.target === hwModal) closeHwModal(); });
+
+      document.querySelectorAll('.hw-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => switchHwTab(btn.dataset.hwTab));
+      });
+
+      document.querySelectorAll('.bt-mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => selectBtMode(btn.dataset.btMode));
+      });
+
+      btnBtOpenSettings.addEventListener('click', () => {
+        if (nativeBT && typeof nativeBT.openBluetoothSettings === 'function') {
+          try { nativeBT.openBluetoothSettings(); } catch (e) {}
+        } else {
+          showToast('Yalnızca Android uygulamasında açılır');
+        }
+      });
+
+      selectLineEnding.addEventListener('change', (e) => {
+        appState.settings.lineEnding = e.target.value;
+        saveSettings();
+      });
+      selectBtDevice.addEventListener('change', (e) => {
+        appState.settings.lastBtAddress = e.target.value;
+        saveSettings();
+      });
+      btnBtRefresh.addEventListener('click', () => {
+        if (!nativeBT) return;
+        try { nativeBT.requestDevices(); } catch (e) {}
+      });
+      btnBtConnectToggle.addEventListener('click', onBtConnectToggleClicked);
+
+      $('btnSwitchToSim').addEventListener('click', () => {
+        if (nativeBT && hwState.bt.state !== 'DISCONNECTED') {
+          try { nativeBT.disconnect(); } catch (e) {}
+        }
+        hwState.activeTransport = 'sim';
+        updateHardwareStatusUI();
+        closeHwModal();
+        showToast('Simülasyon moduna geçildi');
+      });
+
+      $('btnDrawerOpenCodeGen').addEventListener('click', () => openCodeGenModal('arduino'));
+      $('btnHwOpenCodeGen').addEventListener('click', () => openCodeGenModal('arduino'));
+      $('btnCloseCodeGenModal').addEventListener('click', closeCodeGenModal);
+      codeGenModal.addEventListener('click', (e) => { if (e.target === codeGenModal) closeCodeGenModal(); });
+      tabCodeArduino.addEventListener('click', () => switchCodeGenTab('arduino'));
+      tabCodeEsp32.addEventListener('click', () => switchCodeGenTab('esp32'));
+      $('btnCopyGeneratedCode').addEventListener('click', () => copyTextFallback(codeGenOutput, 'Arduino / ESP32 kodu kopyalandı'));
+      $('btnDownloadIno').addEventListener('click', () => {
+        if (safeDownloadFile(codeGenOutput.value, 'leistick_arduino.ino', 'text/plain;charset=utf-8') === true) {
+          showToast('leistick_arduino.ino indirildi');
+        }
+      });
+
+      btnClearAll.addEventListener('click', () => {
+        if (appState.controls.length === 0) return;
+        openConfirmModal(
+          'Tümünü Sil',
+          'Tüm kontrolleri silmek istediğinize emin misiniz? Daha sonra Geri Al ile geri getirebilirsiniz.',
+          'Tümünü Sil',
+          () => {
+            pushHistorySnapshot();
+            appState.controls = [];
+            saveControls();
+            renderWorkspace();
+            triggerHaptic(24);
+            showToast('Tüm kontroller silindi');
+          }
+        );
+      });
+
+      fabAddControl.addEventListener('click', () => openEditModal(null));
+      $('btnOpenJsonModal').addEventListener('click', openJsonModal);
+      $('btnResetDemo').addEventListener('click', () => {
+        pushHistorySnapshot();
+        appState.controls = getDefaultDemoControls();
+        saveControls();
+        renderWorkspace();
+        closeDrawer();
+        showToast('RC Araba demosu yüklendi');
+      });
+
+      settingSnapGrid.addEventListener('change', (e) => { appState.settings.snapToGrid = e.target.checked; saveSettings(); });
+      settingShowGrid.addEventListener('change', (e) => { appState.settings.showGrid = e.target.checked; saveSettings(); applySettingsToUI(); });
+      settingHaptic.addEventListener('change', (e) => { appState.settings.hapticFeedback = e.target.checked; saveSettings(); });
+      settingShowSerial.addEventListener('change', (e) => { appState.settings.showSerialMonitor = e.target.checked; saveSettings(); applySettingsToUI(); });
+
+      $('btnClearSerial').addEventListener('click', () => { serialLog.innerHTML = ''; showToast('Seri monitör temizlendi'); });
+      $('btnToggleSerialSize').addEventListener('click', () => {
+        appState.serialExpanded = !appState.serialExpanded;
+        serialPanel.classList.toggle('h-28', !appState.serialExpanded);
+        serialPanel.classList.toggle('h-64', appState.serialExpanded);
+        rawSerialForm.classList.toggle('hidden', !appState.serialExpanded);
+        iconSerialChevron.classList.toggle('rotate-180', appState.serialExpanded);
+      });
+
+      rawSerialForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const text = inputRawSerial.value;
+        if (!text) return;
+        sendSerial(text, 'Manuel');
+        inputRawSerial.value = '';
+        triggerHaptic(12);
+      });
+
+      $('btnCloseEditModal').addEventListener('click', closeEditModal);
+      editModal.addEventListener('click', (e) => { if (e.target === editModal) closeEditModal(); });
+      tabJsonExport.addEventListener('click', () => switchJsonTab('export'));
+      tabJsonImport.addEventListener('click', () => switchJsonTab('import'));
+      $('btnCloseJsonModal').addEventListener('click', closeJsonModal);
+      jsonModal.addEventListener('click', (e) => { if (e.target === jsonModal) closeJsonModal(); });
+      $('btnConfirmCancel').addEventListener('click', closeConfirmModal);
+      confirmModal.addEventListener('click', (e) => { if (e.target === confirmModal) closeConfirmModal(); });
+      btnConfirmOk.addEventListener('click', () => {
+        const cb = appState.confirmCallback;
+        closeConfirmModal();
+        if (typeof cb === 'function') cb();
+      });
+
+      document.addEventListener('keydown', (e) => {
+        const active = document.activeElement;
+        const tag = active ? active.tagName : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (!(e.ctrlKey || e.metaKey)) return;
+        const key = e.key.toLowerCase();
+        if (key === 'z' && !e.shiftKey) { e.preventDefault(); performUndo(); }
+        else if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); performRedo(); }
+      });
+
+      // --- BAŞLATMA ---
+      loadAllData();
+      applySettingsToUI();
+      updateHardwareStatusUI();
+      setMode('play');
+      updateToolbarButtons();
+      if (nativeBT) {
+        try { nativeBT.syncState(); } catch (e) {}
+      }
+      logSerialEvent('HAZIR', 'LeiStick · Seri (SPP) + Kumanda (HID)', 'system');
+    })();
+  </script>
+</body>
+</html>Hid
