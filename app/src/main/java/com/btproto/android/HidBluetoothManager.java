@@ -230,7 +230,7 @@ public class HidBluetoothManager implements BluetoothTransport {
         try {
             btAdapter.getProfileProxy(appContext, profileListener, BluetoothProfile.HID_DEVICE);
         } catch (RuntimeException e) {
-            notifyError(ErrorCode.CONNECT_FAILED, "HID profili başlatılamadı: " + e.getMessage());
+            notifyError(ErrorCode.CONNECTION_FAILED, "HID profili başlatılamadı: " + e.getMessage());
         }
     }
 
@@ -266,7 +266,7 @@ public class HidBluetoothManager implements BluetoothTransport {
             return;
         }
         if (btAdapter == null || !btAdapter.isEnabled()) {
-            notifyError(ErrorCode.ADAPTER_DISABLED, "Bluetooth kapalı.");
+            notifyError(ErrorCode.BLUETOOTH_DISABLED, "Bluetooth kapalı.");
             return;
         }
         if (!hasConnectPermission()) {
@@ -275,7 +275,7 @@ public class HidBluetoothManager implements BluetoothTransport {
         }
         if (hidDevice == null || !registered) {
             prepare();
-            notifyError(ErrorCode.CONNECT_FAILED, "HID servisi hazırlanıyor, 1 saniye sonra tekrar deneyin.");
+            notifyError(ErrorCode.CONNECTION_FAILED, "HID servisi hazırlanıyor, 1 saniye sonra tekrar deneyin.");
             return;
         }
         try {
@@ -523,7 +523,7 @@ public class HidBluetoothManager implements BluetoothTransport {
         try {
             hidDevice.registerApp(sdp, null, null, executor, hidCallback);
         } catch (RuntimeException e) {
-            notifyError(ErrorCode.CONNECT_FAILED, "HID kaydı başarısız: " + e.getMessage());
+            notifyError(ErrorCode.CONNECTION_FAILED, "HID kaydı başarısız: " + e.getMessage());
         }
     }
 
