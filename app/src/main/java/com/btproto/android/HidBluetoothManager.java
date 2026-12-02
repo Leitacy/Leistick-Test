@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothHidDevice;
+import android.bluetooth.BluetoothHidDeviceAppQosSettings;
 import android.bluetooth.BluetoothHidDeviceAppSdpSettings;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
@@ -21,8 +22,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 public class HidBluetoothManager implements BluetoothTransport {
 
@@ -34,79 +36,76 @@ public class HidBluetoothManager implements BluetoothTransport {
     private static final int REPORT_ID_CONSUMER = 2;
     private static final int REPORT_ID_MOUSE    = 3;
 
-    // Report ID 1: 8-byte Keyboard (6-Key Rollover)
-    // Report ID 2: 2-byte Consumer Control (Media)
-    // Report ID 3: 4-byte Relative Mouse (Buttons, X, Y, Wheel)
     private static final byte[] HID_REPORT_DESCRIPTOR = new byte[] {
         // --- KEYBOARD (Report ID 1) ---
-        (byte) 0x05, (byte) 0x01, // Usage Page (Generic Desktop)
-        (byte) 0x09, (byte) 0x06, // Usage (Keyboard)
-        (byte) 0xA1, (byte) 0x01, // Collection (Application)
+        (byte) 0x05, (byte) 0x01,
+        (byte) 0x09, (byte) 0x06,
+        (byte) 0xA1, (byte) 0x01,
         (byte) 0x85, (byte) REPORT_ID_KEYBOARD,
-        (byte) 0x05, (byte) 0x07, //   Usage Page (Key Codes)
-        (byte) 0x19, (byte) 0xE0, //   Usage Minimum (224)
-        (byte) 0x29, (byte) 0xE7, //   Usage Maximum (231)
-        (byte) 0x15, (byte) 0x00, //   Logical Minimum (0)
-        (byte) 0x25, (byte) 0x01, //   Logical Maximum (1)
-        (byte) 0x75, (byte) 0x01, //   Report Size (1)
-        (byte) 0x95, (byte) 0x08, //   Report Count (8)
-        (byte) 0x81, (byte) 0x02, //   Input (Data, Variable, Absolute) - Modifiers
-        (byte) 0x95, (byte) 0x01, //   Report Count (1)
-        (byte) 0x75, (byte) 0x08, //   Report Size (8)
-        (byte) 0x81, (byte) 0x01, //   Input (Constant) - Reserved
-        (byte) 0x95, (byte) 0x06, //   Report Count (6)
-        (byte) 0x75, (byte) 0x08, //   Report Size (8)
-        (byte) 0x15, (byte) 0x00, //   Logical Minimum (0)
-        (byte) 0x25, (byte) 0x65, //   Logical Maximum (101)
-        (byte) 0x05, (byte) 0x07, //   Usage Page (Key Codes)
-        (byte) 0x19, (byte) 0x00, //   Usage Minimum (0)
-        (byte) 0x29, (byte) 0x65, //   Usage Maximum (101)
-        (byte) 0x81, (byte) 0x00, //   Input (Data, Array) - 6 Keys
-        (byte) 0xC0,              // End Collection
+        (byte) 0x05, (byte) 0x07,
+        (byte) 0x19, (byte) 0xE0,
+        (byte) 0x29, (byte) 0xE7,
+        (byte) 0x15, (byte) 0x00,
+        (byte) 0x25, (byte) 0x01,
+        (byte) 0x75, (byte) 0x01,
+        (byte) 0x95, (byte) 0x08,
+        (byte) 0x81, (byte) 0x02,
+        (byte) 0x95, (byte) 0x01,
+        (byte) 0x75, (byte) 0x08,
+        (byte) 0x81, (byte) 0x01,
+        (byte) 0x95, (byte) 0x06,
+        (byte) 0x75, (byte) 0x08,
+        (byte) 0x15, (byte) 0x00,
+        (byte) 0x25, (byte) 0x65,
+        (byte) 0x05, (byte) 0x07,
+        (byte) 0x19, (byte) 0x00,
+        (byte) 0x29, (byte) 0x65,
+        (byte) 0x81, (byte) 0x00,
+        (byte) 0xC0,
 
         // --- CONSUMER / MEDIA (Report ID 2) ---
-        (byte) 0x05, (byte) 0x0C, // Usage Page (Consumer)
-        (byte) 0x09, (byte) 0x01, // Usage (Consumer Control)
-        (byte) 0xA1, (byte) 0x01, // Collection (Application)
+        (byte) 0x05, (byte) 0x0C,
+        (byte) 0x09, (byte) 0x01,
+        (byte) 0xA1, (byte) 0x01,
         (byte) 0x85, (byte) REPORT_ID_CONSUMER,
-        (byte) 0x15, (byte) 0x00, //   Logical Minimum (0)
-        (byte) 0x26, (byte) 0xFF, (byte) 0x03, // Logical Maximum (1023)
-        (byte) 0x19, (byte) 0x00, //   Usage Minimum (0)
-        (byte) 0x2A, (byte) 0xFF, (byte) 0x03, // Usage Maximum (1023)
-        (byte) 0x75, (byte) 0x10, //   Report Size (16)
-        (byte) 0x95, (byte) 0x01, //   Report Count (1)
-        (byte) 0x81, (byte) 0x00, //   Input (Data, Array)
-        (byte) 0xC0,              // End Collection
+        (byte) 0x15, (byte) 0x00,
+        (byte) 0x26, (byte) 0xFF, (byte) 0x03,
+        (byte) 0x19, (byte) 0x00,
+        (byte) 0x2A, (byte) 0xFF, (byte) 0x03,
+        (byte) 0x75, (byte) 0x10,
+        (byte) 0x95, (byte) 0x01,
+        (byte) 0x81, (byte) 0x00,
+        (byte) 0xC0,
 
         // --- RELATIVE MOUSE (Report ID 3) ---
-        (byte) 0x05, (byte) 0x01, // Usage Page (Generic Desktop)
-        (byte) 0x09, (byte) 0x02, // Usage (Mouse)
-        (byte) 0xA1, (byte) 0x01, // Collection (Application)
+        (byte) 0x05, (byte) 0x01,
+        (byte) 0x09, (byte) 0x02,
+        (byte) 0xA1, (byte) 0x01,
         (byte) 0x85, (byte) REPORT_ID_MOUSE,
-        (byte) 0x09, (byte) 0x01, //   Usage (Pointer)
-        (byte) 0xA1, (byte) 0x00, //   Collection (Physical)
-        (byte) 0x05, (byte) 0x09, //     Usage Page (Buttons)
-        (byte) 0x19, (byte) 0x01, //     Usage Minimum (1)
-        (byte) 0x29, (byte) 0x03, //     Usage Maximum (3) - Left, Right, Middle
-        (byte) 0x15, (byte) 0x00, //     Logical Minimum (0)
-        (byte) 0x25, (byte) 0x01, //     Logical Maximum (1)
-        (byte) 0x95, (byte) 0x03, //     Report Count (3)
-        (byte) 0x75, (byte) 0x01, //     Report Size (1)
-        (byte) 0x81, (byte) 0x02, //     Input (Data, Variable, Absolute)
-        (byte) 0x95, (byte) 0x01, //     Report Count (1)
-        (byte) 0x75, (byte) 0x05, //     Report Size (5) - Padding
-        (byte) 0x81, (byte) 0x01, //     Input (Constant)
-        (byte) 0x05, (byte) 0x01, //     Usage Page (Generic Desktop)
-        (byte) 0x09, (byte) 0x30, //     Usage (X)
-        (byte) 0x09, (byte) 0x31, //     Usage (Y)
-        (byte) 0x09, (byte) 0x38, //     Usage (Wheel)
-        (byte) 0x15, (byte) 0x81, //     Logical Minimum (-127)
-        (byte) 0x25, (byte) 0x7F, //     Logical Maximum (127)
-        (byte) 0x75, (byte) 0x08, //     Report Size (8)
-        (byte) 0x95, (byte) 0x03, //     Report Count (3)
-        (byte) 0x81, (byte) 0x06, //     Input (Data, Variable, Relative)
-        (byte) 0xC0,              //   End Collection
-        (byte) 0xC0               // End Collection
+        (byte) 0x09, (byte) 0x01,
+        (byte) 0xA1, (byte) 0x00,
+        (byte) 0x05, (byte) 0x09,
+        (byte) 0x19, (byte) 0x01,
+        (byte) 0x29, (byte) 0x03,
+        (byte) 0x15, (byte) 0x00,
+        (byte) 0x25, (byte) 0x01,
+        (byte) 0x95, (byte) 0x03,
+        (byte) 0x75, (byte) 0x01,
+        (byte) 0x81, (byte) 0x02,
+        (byte) 0x95, (byte) 0x01,
+        (byte) 0x75, (byte) 0x05,
+        (byte) 0x81, (byte) 0x01,
+        (byte) 0x05, (byte) 0x01,
+        (byte) 0x09, (byte) 0x30,
+        (byte) 0x09, (byte) 0x31,
+        (byte) 0x09, (byte) 0x38,
+        (byte) 0x15, (byte) 0x81,
+        (byte) 0x25, (byte) 0x7F,
+        (byte) 0x75, (byte) 0x08,
+        (byte) 0x95, (byte) 0x03,
+        (byte) 0x81, (byte) 0x06,
+        (byte) 0xC0,
+        (byte) 0xC0
     };
 
     private static final Map<String, Byte> KEY_MAP = new HashMap<>();
@@ -114,17 +113,14 @@ public class HidBluetoothManager implements BluetoothTransport {
     private static final Map<String, Integer> MEDIA_MAP = new HashMap<>();
 
     static {
-        // Harfler A-Z
         for (char c = 'A'; c <= 'Z'; c++) {
             KEY_MAP.put(String.valueOf(c), (byte) (0x04 + (c - 'A')));
         }
-        // Rakamlar 1-9, 0
         for (int i = 1; i <= 9; i++) {
             KEY_MAP.put(String.valueOf(i), (byte) (0x1E + (i - 1)));
         }
         KEY_MAP.put("0", (byte) 0x27);
 
-        // Fonksiyon ve kontrol tuşları
         KEY_MAP.put("ENTER", (byte) 0x28);
         KEY_MAP.put("ESC", (byte) 0x29);
         KEY_MAP.put("BACKSPACE", (byte) 0x2A);
@@ -141,7 +137,6 @@ public class HidBluetoothManager implements BluetoothTransport {
         KEY_MAP.put("DOWN", (byte) 0x51);
         KEY_MAP.put("UP", (byte) 0x52);
 
-        // Modifier tuşları
         MOD_MAP.put("CTRL", (byte) 0x01);
         MOD_MAP.put("LCTRL", (byte) 0x01);
         MOD_MAP.put("SHIFT", (byte) 0x02);
@@ -154,7 +149,6 @@ public class HidBluetoothManager implements BluetoothTransport {
         MOD_MAP.put("RSHIFT", (byte) 0x20);
         MOD_MAP.put("RALT", (byte) 0x40);
 
-        // Medya / TV tuşları
         MEDIA_MAP.put("PLAY_PAUSE", 0x00CD);
         MEDIA_MAP.put("NEXT", 0x00B5);
         MEDIA_MAP.put("PREV", 0x00B6);
@@ -168,7 +162,12 @@ public class HidBluetoothManager implements BluetoothTransport {
 
     private final Context appContext;
     private final BluetoothAdapter btAdapter;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "BT-HID-Fast");
+        t.setPriority(Thread.MAX_PRIORITY);
+        t.setDaemon(true);
+        return t;
+    });
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Object stateLock = new Object();
 
@@ -181,10 +180,17 @@ public class HidBluetoothManager implements BluetoothTransport {
     private BluetoothDevice hostDevice;
     private String connectedAddress;
 
-    // Çoklu tuş (6-Key Rollover) ve Fare buton durumu
+    // 6-Key Rollover ve Fare buton durumu
     private final List<Byte> activeKeys = new ArrayList<>(6);
     private byte activeModifiers = 0;
     private byte activeMouseButtons = 0;
+
+    // Fare paket birleştirme (Coalescing) — kuyruk şişmesini sıfırlar
+    private final Object mouseLock = new Object();
+    private int pendingMouseDx = 0;
+    private int pendingMouseDy = 0;
+    private int pendingMouseWheel = 0;
+    private boolean mouseFlushScheduled = false;
 
     public HidBluetoothManager(Context context) {
         this.appContext = context.getApplicationContext();
@@ -311,45 +317,76 @@ public class HidBluetoothManager implements BluetoothTransport {
         if (state != State.CONNECTED || hidDevice == null || hostDevice == null || data == null) {
             return false;
         }
-        final String cmd = new String(data, StandardCharsets.UTF_8).trim();
-        if (cmd.isEmpty()) return false;
+        final String raw = new String(data, StandardCharsets.UTF_8).trim();
+        if (raw.isEmpty()) return false;
 
-        executor.execute(() -> {
-            long t0 = System.nanoTime();
-            boolean ok = handleCommand(cmd);
-            if (ok) {
-                long micros = (System.nanoTime() - t0) / 1000L;
-                Listener l = this.listener;
-                if (l != null) l.onSendComplete(data.length, micros);
-            }
-        });
+        // Hızlı yol: MOUSE:dx,dy paketlerini kuyruğa yığma, anlık birleştir
+        if (raw.length() > 6 && (raw.startsWith("MOUSE:") || raw.startsWith("mouse:"))) {
+            enqueueMouseMove(raw.substring(6));
+            return true;
+        }
+
+        executor.execute(() -> handleCommand(raw));
         return true;
     }
 
+    private void enqueueMouseMove(String coords) {
+        String[] parts = coords.split(",");
+        if (parts.length < 2) return;
+        int dx, dy, wheel = 0;
+        try {
+            dx = Integer.parseInt(parts[0].trim());
+            dy = Integer.parseInt(parts[1].trim());
+            if (parts.length >= 3) wheel = Integer.parseInt(parts[2].trim());
+        } catch (NumberFormatException e) {
+            return;
+        }
+
+        boolean shouldSchedule;
+        synchronized (mouseLock) {
+            pendingMouseDx += dx;
+            pendingMouseDy += dy;
+            pendingMouseWheel += wheel;
+            shouldSchedule = !mouseFlushScheduled;
+            if (shouldSchedule) mouseFlushScheduled = true;
+        }
+
+        if (shouldSchedule) {
+            executor.execute(this::flushPendingMouse);
+        }
+    }
+
+    private void flushPendingMouse() {
+        int dx, dy, wheel;
+        synchronized (mouseLock) {
+            dx = pendingMouseDx;
+            dy = pendingMouseDy;
+            wheel = pendingMouseWheel;
+            pendingMouseDx = 0;
+            pendingMouseDy = 0;
+            pendingMouseWheel = 0;
+            mouseFlushScheduled = false;
+        }
+        if (dx == 0 && dy == 0 && wheel == 0) return;
+
+        byte buttons;
+        synchronized (stateLock) {
+            buttons = activeMouseButtons;
+        }
+        sendMouseReport(buttons, clampByte(dx), clampByte(dy), clampByte(wheel));
+    }
+
     // ------------------------------------------------------------------
-    // Komut Çözümleyici (Multi-Key + Mouse + Media)
+    // Komut Çözümleyici (Multi-Key + Mouse Buttons + Media)
     // ------------------------------------------------------------------
     @SuppressLint("MissingPermission")
     private boolean handleCommand(String raw) {
         String cmd = raw.toUpperCase(Locale.ROOT);
 
-        // 1) Göreli Fare Hareketi: MOUSE:dx,dy veya MOUSE:dx,dy,wheel
-        if (cmd.startsWith("MOUSE:")) {
-            String[] parts = cmd.substring(6).split(",");
-            if (parts.length < 2) return false;
-            try {
-                byte dx = clampByte(Integer.parseInt(parts[0].trim()));
-                byte dy = clampByte(Integer.parseInt(parts[1].trim()));
-                byte wheel = parts.length >= 3 ? clampByte(Integer.parseInt(parts[2].trim())) : 0;
-                return sendMouseReport(activeMouseButtons, dx, dy, wheel);
-            } catch (NumberFormatException e) {
-                return false;
-            }
-        }
-
-        // 2) Fare Tuşları: MOUSEBTN:LEFT_DOWN, RIGHT_UP vb.
+        // 1) Fare Tuşları: MOUSEBTN:LEFT_DOWN, RIGHT_UP vb.
         if (cmd.startsWith("MOUSEBTN:")) {
             String action = cmd.substring(9).trim();
+            byte buttons;
             synchronized (stateLock) {
                 if ("LEFT_DOWN".equals(action)) activeMouseButtons |= 0x01;
                 else if ("LEFT_UP".equals(action)) activeMouseButtons &= ~0x01;
@@ -358,19 +395,24 @@ public class HidBluetoothManager implements BluetoothTransport {
                 else if ("MIDDLE_DOWN".equals(action)) activeMouseButtons |= 0x04;
                 else if ("MIDDLE_UP".equals(action)) activeMouseButtons &= ~0x04;
                 else if ("LEFT_CLICK".equals(action)) {
-                    sendMouseReport((byte) (activeMouseButtons | 0x01), (byte) 0, (byte) 0, (byte) 0);
-                    sleepQuietly(20);
-                    return sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0);
+                    byte b = activeMouseButtons;
+                    sendMouseReport((byte) (b | 0x01), (byte) 0, (byte) 0, (byte) 0);
+                    executor.schedule(() -> sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0),
+                            15, TimeUnit.MILLISECONDS);
+                    return true;
                 } else if ("RIGHT_CLICK".equals(action)) {
-                    sendMouseReport((byte) (activeMouseButtons | 0x02), (byte) 0, (byte) 0, (byte) 0);
-                    sleepQuietly(20);
-                    return sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0);
+                    byte b = activeMouseButtons;
+                    sendMouseReport((byte) (b | 0x02), (byte) 0, (byte) 0, (byte) 0);
+                    executor.schedule(() -> sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0),
+                            15, TimeUnit.MILLISECONDS);
+                    return true;
                 }
+                buttons = activeMouseButtons;
             }
-            return sendMouseReport(activeMouseButtons, (byte) 0, (byte) 0, (byte) 0);
+            return sendMouseReport(buttons, (byte) 0, (byte) 0, (byte) 0);
         }
 
-        // 3) Çoklu Tuş Basma (6-Key Rollover): KEYDOWN:W veya KEYDOWN:SHIFT
+        // 2) Çoklu Tuş Basma (6-Key Rollover): KEYDOWN:W veya KEYDOWN:SHIFT
         if (cmd.startsWith("KEYDOWN:")) {
             String token = cmd.substring(8).trim();
             synchronized (stateLock) {
@@ -388,11 +430,14 @@ public class HidBluetoothManager implements BluetoothTransport {
             return sendCurrentKeyboardReport();
         }
 
-        // 4) Çoklu Tuş Bırakma: KEYUP:W
+        // 3) Çoklu Tuş Bırakma: KEYUP:W veya KEYUP:ALL
         if (cmd.startsWith("KEYUP:")) {
             String token = cmd.substring(6).trim();
             synchronized (stateLock) {
-                if (MOD_MAP.containsKey(token)) {
+                if ("ALL".equals(token)) {
+                    activeKeys.clear();
+                    activeModifiers = 0;
+                } else if (MOD_MAP.containsKey(token)) {
                     activeModifiers &= ~MOD_MAP.get(token);
                 } else if (KEY_MAP.containsKey(token)) {
                     activeKeys.remove(KEY_MAP.get(token));
@@ -403,10 +448,13 @@ public class HidBluetoothManager implements BluetoothTransport {
             return sendCurrentKeyboardReport();
         }
 
-        // 5) Tek Tık Klavye (Kombinasyon destekli): KEY:SPACE veya KEY:CTRL+C
+        // 4) Tek Tık Klavye (Kilitsiz bırakma): KEY:SPACE veya KEY:CTRL+C
         if (cmd.startsWith("KEY:")) {
             String[] parts = cmd.substring(4).split("\\+");
-            byte mod = activeModifiers;
+            byte mod;
+            synchronized (stateLock) {
+                mod = activeModifiers;
+            }
             byte key = 0;
             for (String p : parts) {
                 String t = p.trim();
@@ -415,20 +463,18 @@ public class HidBluetoothManager implements BluetoothTransport {
             }
             byte[] report = buildKeyboardReport(mod, key);
             boolean ok = sendRawReport(REPORT_ID_KEYBOARD, report);
-            sleepQuietly(25);
-            sendCurrentKeyboardReport(); // Eski basılı tuşlara geri dön
+            executor.schedule(this::sendCurrentKeyboardReport, 18, TimeUnit.MILLISECONDS);
             return ok;
         }
 
-        // 6) Medya / TV Komutları: MEDIA:VOL_UP vb.
+        // 5) Medya / TV Komutları (Kilitsiz bırakma)
         if (cmd.startsWith("MEDIA:")) {
             Integer code = MEDIA_MAP.get(cmd.substring(6).trim());
             if (code == null) return false;
             byte[] press = new byte[] { (byte) (code & 0xFF), (byte) ((code >> 8) & 0xFF) };
-            byte[] release = new byte[] { 0x00, 0x00 };
             boolean ok = sendRawReport(REPORT_ID_CONSUMER, press);
-            sleepQuietly(25);
-            sendRawReport(REPORT_ID_CONSUMER, release);
+            executor.schedule(() -> sendRawReport(REPORT_ID_CONSUMER, new byte[] { 0x00, 0x00 }),
+                    18, TimeUnit.MILLISECONDS);
             return ok;
         }
 
@@ -478,6 +524,12 @@ public class HidBluetoothManager implements BluetoothTransport {
     }
 
     private void clearAllInputs() {
+        synchronized (mouseLock) {
+            pendingMouseDx = 0;
+            pendingMouseDy = 0;
+            pendingMouseWheel = 0;
+            mouseFlushScheduled = false;
+        }
         synchronized (stateLock) {
             activeKeys.clear();
             activeModifiers = 0;
@@ -520,8 +572,17 @@ public class HidBluetoothManager implements BluetoothTransport {
             BluetoothHidDevice.SUBCLASS1_COMBO,
             HID_REPORT_DESCRIPTOR
         );
+        // Düşük gecikmeli HID QoS ayarı
+        BluetoothHidDeviceAppQosSettings outQos = new BluetoothHidDeviceAppQosSettings(
+            BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT,
+            800,
+            9,
+            0,
+            11250,
+            BluetoothHidDeviceAppQosSettings.MAX
+        );
         try {
-            hidDevice.registerApp(sdp, null, null, executor, hidCallback);
+            hidDevice.registerApp(sdp, null, outQos, executor, hidCallback);
         } catch (RuntimeException e) {
             notifyError(ErrorCode.CONNECTION_FAILED, "HID kaydı başarısız: " + e.getMessage());
         }
@@ -556,6 +617,12 @@ public class HidBluetoothManager implements BluetoothTransport {
 
     private void teardown(DisconnectReason reason, String msg) {
         boolean wasActive;
+        synchronized (mouseLock) {
+            pendingMouseDx = 0;
+            pendingMouseDy = 0;
+            pendingMouseWheel = 0;
+            mouseFlushScheduled = false;
+        }
         synchronized (stateLock) {
             wasActive = (state != State.DISCONNECTED);
             state = State.DISCONNECTED;
@@ -574,10 +641,6 @@ public class HidBluetoothManager implements BluetoothTransport {
 
     private static byte clampByte(int v) {
         return (byte) Math.max(-127, Math.min(127, v));
-    }
-
-    private static void sleepQuietly(long ms) {
-        try { Thread.sleep(ms); } catch (InterruptedException ignored) { }
     }
 
     private boolean hasConnectPermission() {
