@@ -69,7 +69,7 @@ public class HidBluetoothManager implements BluetoothTransport {
     private static final int REPORT_ID_MOUSE    = 3;
 
     // Sabit fare gönderim ritmi (12 ms ≈ 83 Hz — Bluetooth yığınını boğmadan maksimum akıcılık)
-    private static final long MOUSE_PACE_MS = 12L;
+    private static final long MOUSE_PACE_MS = 20L;
 
     private static final byte[] HID_REPORT_DESCRIPTOR = new byte[] {
         // --- KEYBOARD (Report ID 1) ---
