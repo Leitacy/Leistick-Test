@@ -2,578 +2,318 @@ package com.btproto.app;
 
 import android.Manifest;
 import android.app.Activity;
-import android.bluetooth.BluetoothAdapter;
-import android.content.ActivityNotFoundException;
-import android.content.Context;
+import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.graphics.Insets;
+import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
-import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.VibrationEffect;
-import android.os.Vibrator;
 import android.provider.Settings;
-import android.util.Base64;
-import android.util.Log;
-import android.view.View;
+import android.view.Gravity;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
-import android.webkit.ConsoleMessage;
-import android.webkit.JavascriptInterface;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
-import android.widget.FrameLayout;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import com.btproto.android.ClassicBluetoothManager;
+import com.btproto.android.GyroController;
 import com.btproto.android.HidBluetoothManager;
 import com.btproto.core.BluetoothTransport;
 
-import org.json.JSONArray;
-import org.json.JSONException;
-import org.json.JSONObject;
-
-import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 /**
- * LeiStick: arayüz (assets/index.html) bir WebView içinde çalışır.
- * Bluetooth iki modda kullanılır ve JavaScript'e "AndroidBT" köprüsüyle açılır:
- *   - "serial": ClassicBluetoothManager (RFCOMM/SPP; Arduino, ESP32, HC-05...)
- *   - "hid":    HidBluetoothManager (telefon; klavye, fare ve medya kumandası olur)
- *
- * Güvenlik: Uygulama INTERNET izni istemez ve WebView ağ yüklemeleri kapalıdır.
- *
- * Köprü → JS olayları: window.LeiNative.onEvent({t: 'state' | 'caps' | 'hidReady' |
- * 'connected' | 'disconnected' | 'rx' | 'error' | 'devices' | 'perm' | 'toast', ...})
+ * LeiStick — %100 Saf Java Native Gamepad Aktivitesi (WebView yok, sıfır gecikme).
  */
-public class MainActivity extends Activity {
-
-    private static final String TAG = "LeiStick";
-    private static final String ENTRY_URL = "file:///android_asset/index.html";
-    private static final String BRIDGE_NAME = "AndroidBT";
-    private static final int BG_COLOR = 0xFF0B1120;
-
-    private static final String MODE_SERIAL = "serial";
-    private static final String MODE_HID = "hid";
+public class MainActivity extends Activity implements BluetoothTransport.Listener {
 
     private static final int REQ_BT_PERMISSIONS = 1001;
-    private static final int REQ_ENABLE_BT = 1002;
-    private static final int REQ_SAVE_FILE = 1003;
 
-    private ClassicBluetoothManager serialManager;
-    private HidBluetoothManager hidManager; // yalnızca Android 9+ (yoksa null)
-    private volatile String mode = MODE_SERIAL;
+    private ClassicBluetoothManager deviceLister;
+    private HidBluetoothManager hidManager;
+    private GyroController gyroController;
+    private GamepadView gamepadView;
 
-    private WebView webView;
-    private Vibrator vibrator;
-    private String pendingSaveContent;
+    private TextView statusLabel;
+    private Button btnConnect;
+    private Button btnGyro;
+    private Button btnEdit;
 
-    @SuppressWarnings("deprecation")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        getWindow().setBackgroundDrawable(new ColorDrawable(0xFF090E1A));
 
-        getWindow().setBackgroundDrawable(new ColorDrawable(BG_COLOR));
-        vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+        deviceLister = new ClassicBluetoothManager(this);
+        hidManager = new HidBluetoothManager(this);
+        hidManager.setListener(this);
+        hidManager.setRegistrationListener(registered ->
+            runOnUiThread(() -> updateStatusText())
+        );
 
-        serialManager = new ClassicBluetoothManager(this);
-        serialManager.setListener(new TransportListener(MODE_SERIAL));
+        gyroController = new GyroController(this, hidManager);
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            hidManager = new HidBluetoothManager(this);
-            hidManager.setListener(new TransportListener(MODE_HID));
-            hidManager.setRegistrationListener(registered -> {
-                if (MODE_HID.equals(mode)) {
-                    emit(obj("t", "hidReady", "ready", registered));
-                }
-            });
+        buildUi();
+        if (hasBtPermission()) {
+            hidManager.prepare();
+        } else {
+            requestBtPermission();
         }
+    }
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(BG_COLOR);
-        applyInsets(root);
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF090E1A);
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(BG_COLOR);
-        configureWebView();
-        root.addView(webView, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        // Minimal üst çubuk
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(0xFF0F172A);
+        topBar.setPadding(dp(10), dp(6), dp(10), dp(6));
+
+        statusLabel = new TextView(this);
+        statusLabel.setTextColor(0xFFCBD5E1);
+        statusLabel.setTextSize(12);
+        statusLabel.setText("HID: Hazırlanıyor...");
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        topBar.addView(statusLabel, statusLp);
+
+        btnGyro = makeTopButton("Gyro: KAPALI", 0xFF1E293B);
+        btnGyro.setOnClickListener(v -> toggleGyro());
+        topBar.addView(btnGyro);
+
+        Button btnSens = makeTopButton("Hız", 0xFF1E293B);
+        btnSens.setOnClickListener(v -> showSensitivityDialog());
+        topBar.addView(btnSens);
+
+        btnEdit = makeTopButton("Düzenle", 0xFF1E293B);
+        btnEdit.setOnClickListener(v -> toggleEditMode());
+        topBar.addView(btnEdit);
+
+        btnConnect = makeTopButton("Bağlan", 0xFF7C3AED);
+        btnConnect.setOnClickListener(v -> onConnectButtonClicked());
+        topBar.addView(btnConnect);
+
+        root.addView(topBar, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        gamepadView = new GamepadView(this, hidManager);
+        root.addView(gamepadView, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
         setContentView(root);
-
-        webView.loadUrl(ENTRY_URL);
     }
 
-    @SuppressWarnings({"deprecation", "SetJavaScriptEnabled"})
-    private void configureWebView() {
-        WebSettings s = webView.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);       // localStorage: kontroller ve şablonlar burada saklanır
-        s.setAllowFileAccess(false);        // android_asset yine de okunur
-        s.setAllowContentAccess(false);
-        s.setAllowFileAccessFromFileURLs(false);
-        s.setAllowUniversalAccessFromFileURLs(false);
-        s.setBlockNetworkLoads(true);       // arayüz tamamen çevrimdışı çalışır
-        s.setSupportZoom(false);
-        s.setBuiltInZoomControls(false);
-        s.setDisplayZoomControls(false);
-        s.setTextZoom(100);
-        s.setMediaPlaybackRequiresUserGesture(true);
-
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setLongClickable(false);
-        webView.setOnLongClickListener(v -> true);
-        webView.setHapticFeedbackEnabled(false);
-        webView.setKeepScreenOn(true);      // kumanda kullanılırken ekran kapanmasın
-
-        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
-            WebView.setWebContentsDebuggingEnabled(true); // chrome://inspect
-        }
-
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return true; // sayfanın dışına çıkışı engelle
-            }
-        });
-        webView.setWebChromeClient(new WebChromeClient() {
-            @Override
-            public boolean onConsoleMessage(ConsoleMessage m) {
-                Log.d(TAG, m.message() + " (" + m.sourceId() + ":" + m.lineNumber() + ")");
-                return true;
-            }
-        });
-
-        webView.addJavascriptInterface(new LeiBridge(), BRIDGE_NAME);
+    private Button makeTopButton(String text, int bgColor) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(12);
+        b.setBackgroundColor(bgColor);
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        lp.leftMargin = dp(6);
+        b.setLayoutParams(lp);
+        return b;
     }
 
-    /** targetSdk 35+: kenardan kenara çizim; sistem çubukları ve klavye payı eklenir. */
-    @SuppressWarnings("deprecation")
-    private void applyInsets(View root) {
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int l, t, r, b;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
-                l = i.left;
-                t = i.top;
-                r = i.right;
-                b = i.bottom;
-            } else {
-                l = insets.getSystemWindowInsetLeft();
-                t = insets.getSystemWindowInsetTop();
-                r = insets.getSystemWindowInsetRight();
-                b = insets.getSystemWindowInsetBottom();
-            }
-            v.setPadding(l, t, r, b);
-            return insets;
-        });
-    }
-
-    // ------------------------------------------------------------------
-    // Aktif taşıma (moda göre)
-    // ------------------------------------------------------------------
-
-    private BluetoothTransport activeTransport() {
-        HidBluetoothManager h = hidManager;
-        return (MODE_HID.equals(mode) && h != null) ? h : serialManager;
-    }
-
-    /** Yalnızca aktif moddaki yöneticinin olaylarını arayüze iletir. */
-    private final class TransportListener implements BluetoothTransport.Listener {
-        private final String tag;
-
-        TransportListener(String tag) {
-            this.tag = tag;
-        }
-
-        private boolean isActiveTag() {
-            return tag.equals(mode);
-        }
-
-        @Override
-        public void onStateChanged(BluetoothTransport.State newState) {
-            if (isActiveTag()) emitState(); // gerçek durum UI thread'inde okunur (sıra dışı olaylara karşı)
-        }
-
-        @Override
-        public void onConnected(String deviceName, String address) {
-            if (isActiveTag()) emit(obj("t", "connected", "name", deviceName, "address", address));
-        }
-
-        @Override
-        public void onDisconnected(BluetoothTransport.DisconnectReason reason, String message) {
-            if (isActiveTag()) {
-                emit(obj("t", "disconnected", "reason", reason.name(), "message", message == null ? "" : message));
-            }
-        }
-
-        @Override
-        public void onDataReceived(byte[] data) {
-            if (isActiveTag()) emit(obj("t", "rx", "b64", Base64.encodeToString(data, Base64.NO_WRAP)));
-        }
-
-        @Override
-        public void onError(BluetoothTransport.ErrorCode code, String message) {
-            if (!isActiveTag()) return;
-            emit(obj("t", "error", "code", code.name(), "message", message == null ? "" : message));
-            if (code == BluetoothTransport.ErrorCode.BLUETOOTH_DISABLED) {
-                runOnUiThread(MainActivity.this::promptEnableBluetooth);
-            }
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // JavaScript köprüsü (JS → Android). Bu metotlar WebView'in kendi
-    // thread'inde çalışır, ana thread'de değil.
-    // ------------------------------------------------------------------
-
-    public final class LeiBridge {
-
-        /** Sayfa açılışında çağrılır: yetenekleri, durumu ve cihaz listesini gönderir. */
-        @JavascriptInterface
-        public void syncState() {
-            emit(obj("t", "caps", "hid", hidManager != null));
-            emitState();
-            emitHidReady();
-            if (hasBtPermissions()) {
-                emitDevices();
-            } else {
-                emit(obj("t", "perm", "granted", false));
-            }
-        }
-
-        /**
-         * "serial" veya "hid". Bağlıyken mod değiştirilemez (false döner).
-         * HID moduna geçince servis kaydedilir (bilgisayar eşleştirme sırasında görebilsin).
-         */
-        @JavascriptInterface
-        public boolean setMode(String newMode) {
-            final String target = MODE_HID.equals(newMode) ? MODE_HID : MODE_SERIAL;
-
-            if (!target.equals(mode)) {
-                if (activeTransport().getState() != BluetoothTransport.State.DISCONNECTED) {
-                    return false;
-                }
-                if (MODE_HID.equals(target) && hidManager == null) {
-                    emit(obj("t", "error", "code", "ADAPTER_UNAVAILABLE",
-                            "message", "Bluetooth HID için Android 9 veya üzeri gerekir."));
-                    return false;
-                }
-                mode = target;
-                if (MODE_SERIAL.equals(target) && hidManager != null) {
-                    hidManager.suspend();
-                }
-            }
-
-            if (MODE_HID.equals(mode)) {
-                prepareHid();
-            }
-            emitState();
-            emitHidReady();
-            return true;
-        }
-
-        @JavascriptInterface
-        public void requestDevices() {
-            if (hasBtPermissions()) {
-                emitDevices();
-            } else {
-                emit(obj("t", "perm", "granted", false));
-                runOnUiThread(MainActivity.this::requestBtPermissions);
-            }
-        }
-
-        @JavascriptInterface
-        public void connect(String address) {
-            if (!hasBtPermissions()) {
-                emit(obj("t", "perm", "granted", false));
-                runOnUiThread(MainActivity.this::requestBtPermissions);
-                return;
-            }
-            activeTransport().connect(address);
-        }
-
-        @JavascriptInterface
-        public void disconnect() {
-            activeTransport().disconnect();
-        }
-
-        @JavascriptInterface
-        public boolean send(String text) {
-            if (text == null) return false;
-            return activeTransport().send(text.getBytes(StandardCharsets.UTF_8));
-        }
-
-        @JavascriptInterface
-        public String getState() {
-            return activeTransport().getState().name();
-        }
-
-        /** HID eşleştirmesi için telefonun Bluetooth ayarları ekranını açar (telefon görünür olur). */
-        @JavascriptInterface
-        public void openBluetoothSettings() {
-            runOnUiThread(() -> {
-                try {
-                    startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
-                } catch (ActivityNotFoundException e) {
-                    emitToast("Bluetooth ayarları açılamadı.");
-                }
-            });
-        }
-
-        /** "20" (tek titreşim, ms) veya "25,45,25" (titreşim, bekleme, titreşim...). */
-        @JavascriptInterface
-        public void vibrate(String pattern) {
-            doVibrate(pattern);
-        }
-
-        @JavascriptInterface
-        public void saveFile(String filename, String mime, String content) {
-            runOnUiThread(() -> startSaveFile(filename, mime, content));
-        }
-    }
-
-    private void prepareHid() {
-        HidBluetoothManager h = hidManager;
-        if (h == null) return;
-        if (!hasBtPermissions()) {
-            runOnUiThread(this::requestBtPermissions); // izin gelince onRequestPermissionsResult hazırlar
+    private void toggleGyro() {
+        if (!gyroController.isAvailable()) {
+            toast("Bu cihazda jiroskop sensörü bulunamadı.");
             return;
         }
-        h.prepare();
+        boolean next = !gyroController.isEnabled();
+        gyroController.setEnabled(next);
+        btnGyro.setText(next ? "Gyro: AÇIK" : "Gyro: KAPALI");
+        btnGyro.setBackgroundColor(next ? 0xFF059669 : 0xFF1E293B);
     }
 
-    // ------------------------------------------------------------------
-    // Android → JS
-    // ------------------------------------------------------------------
+    private void toggleEditMode() {
+        boolean next = !gamepadView.isEditMode();
+        gamepadView.setEditMode(next);
+        btnEdit.setText(next ? "Tamam" : "Düzenle");
+        btnEdit.setBackgroundColor(next ? 0xFF0284C7 : 0xFF1E293B);
+    }
 
-    private static JSONObject obj(Object... keyValues) {
-        JSONObject o = new JSONObject();
-        try {
-            for (int i = 0; i + 1 < keyValues.length; i += 2) {
-                o.put((String) keyValues[i], keyValues[i + 1]);
+    private void showSensitivityDialog() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(14), dp(20), dp(10));
+
+        TextView t1 = new TextView(this);
+        t1.setText("Touchpad Hassasiyeti: " + String.format("%.1fx", gamepadView.getTouchSensitivity()));
+        box.addView(t1);
+
+        SeekBar sbTouch = new SeekBar(this);
+        sbTouch.setMax(46); // 0.4 .. 5.0
+        sbTouch.setProgress(Math.round((gamepadView.getTouchSensitivity() - 0.4f) * 10f));
+        sbTouch.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
+                float val = 0.4f + (p / 10f);
+                gamepadView.setTouchSensitivity(val);
+                t1.setText("Touchpad Hassasiyeti: " + String.format("%.1fx", val));
             }
-        } catch (JSONException ignored) {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        box.addView(sbTouch);
+
+        TextView t2 = new TextView(this);
+        t2.setPadding(0, dp(14), 0, 0);
+        t2.setText("Jiroskop Hassasiyeti: " + Math.round(gyroController.getSensitivity()));
+        box.addView(t2);
+
+        SeekBar sbGyro = new SeekBar(this);
+        sbGyro.setMax(38); // 2 .. 40
+        sbGyro.setProgress(Math.round(gyroController.getSensitivity() - 2f));
+        sbGyro.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean u) {
+                float val = 2f + p;
+                gyroController.setSensitivity(val);
+                t2.setText("Jiroskop Hassasiyeti: " + Math.round(val));
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+        });
+        box.addView(sbGyro);
+
+        new AlertDialog.Builder(this)
+            .setTitle("Hassasiyet Ayarları")
+            .setView(box)
+            .setNeutralButton("Düzeni Sıfırla", (d, w) -> gamepadView.resetLayout())
+            .setPositiveButton("Kapat", null)
+            .show();
+    }
+
+    private void onConnectButtonClicked() {
+        if (!hasBtPermission()) {
+            requestBtPermission();
+            return;
         }
-        return o;
+        BluetoothTransport.State st = hidManager.getState();
+        if (st == BluetoothTransport.State.CONNECTED || st == BluetoothTransport.State.CONNECTING) {
+            hidManager.disconnect();
+            return;
+        }
+        hidManager.prepare();
+        List<ClassicBluetoothManager.PairedDevice> devices = deviceLister.getPairedDevices();
+        if (devices.isEmpty()) {
+            toast("Eşleşmiş cihaz yok. Önce Bluetooth ayarlarından eşleştirin.");
+            startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            return;
+        }
+        String[] names = new String[devices.size()];
+        for (int i = 0; i < devices.size(); i++) {
+            names[i] = devices.get(i).name + " (" + devices.get(i).address + ")";
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("HID Cihazı Seç")
+            .setItems(names, (d, which) -> hidManager.connect(devices.get(which).address))
+            .setNeutralButton("BT Ayarları", (d, w) ->
+                startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)))
+            .setNegativeButton("İptal", null)
+            .show();
     }
 
-    private void emit(JSONObject event) {
-        runOnUiThread(() -> sendToJs(event));
+    private void updateStatusText() {
+        BluetoothTransport.State st = hidManager.getState();
+        if (st == BluetoothTransport.State.CONNECTED) {
+            statusLabel.setText("HID: BAĞLI");
+            statusLabel.setTextColor(0xFF34D399);
+            btnConnect.setText("Kes");
+            btnConnect.setBackgroundColor(0xFFE11D48);
+        } else if (st == BluetoothTransport.State.CONNECTING) {
+            statusLabel.setText("HID: Bağlanıyor...");
+            statusLabel.setTextColor(0xFFFBBF24);
+            btnConnect.setText("İptal");
+            btnConnect.setBackgroundColor(0xFFD97706);
+        } else {
+            statusLabel.setText(hidManager.isRegistered() ? "HID: Hazır" : "HID: Hazırlanıyor...");
+            statusLabel.setTextColor(hidManager.isRegistered() ? 0xFFA78BFA : 0xFF94A3B8);
+            btnConnect.setText("Bağlan");
+            btnConnect.setBackgroundColor(0xFF7C3AED);
+        }
     }
 
-    private void emitState() {
+    @Override public void onStateChanged(BluetoothTransport.State newState) {
+        runOnUiThread(this::updateStatusText);
+    }
+
+    @Override public void onConnected(String deviceName, String address) {
         runOnUiThread(() -> {
-            BluetoothTransport t = activeTransport();
-            String address = t.getConnectedAddress();
-            sendToJs(obj("t", "state",
-                    "mode", mode,
-                    "state", t.getState().name(),
-                    "address", address == null ? "" : address));
+            updateStatusText();
+            toast("Bağlandı: " + deviceName);
         });
     }
 
-    private void emitHidReady() {
-        HidBluetoothManager h = hidManager;
-        boolean ready = h != null && h.isRegistered();
-        emit(obj("t", "hidReady", "ready", ready));
+    @Override public void onDisconnected(BluetoothTransport.DisconnectReason reason, String message) {
+        runOnUiThread(() -> {
+            gamepadView.releaseAllPointers();
+            updateStatusText();
+            toast(message);
+        });
     }
 
-    private void emitDevices() {
-        JSONArray list = new JSONArray();
-        for (ClassicBluetoothManager.PairedDevice d : serialManager.getPairedDevices()) {
-            list.put(obj("name", d.name, "address", d.address));
-        }
-        emit(obj("t", "devices", "list", list));
+    @Override public void onError(BluetoothTransport.ErrorCode code, String message) {
+        runOnUiThread(() -> toast(message));
     }
 
-    private void emitToast(String message) {
-        emit(obj("t", "toast", "message", message));
-    }
-
-    private void sendToJs(JSONObject event) {
-        if (webView == null || isDestroyed()) return;
-        webView.evaluateJavascript("window.LeiNative&&window.LeiNative.onEvent(" + event + ")", null);
-    }
-
-    // ------------------------------------------------------------------
-    // İzinler, Bluetooth'u açma, dosya kaydetme, titreşim
-    // ------------------------------------------------------------------
-
-    private boolean hasBtPermissions() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return true;
-        }
+    private boolean hasBtPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true;
         return checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void requestBtPermissions() {
+    private void requestBtPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_BT_PERMISSIONS);
+            requestPermissions(new String[]{ Manifest.permission.BLUETOOTH_CONNECT }, REQ_BT_PERMISSIONS);
         }
     }
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_BT_PERMISSIONS) {
-            if (hasBtPermissions()) {
-                emit(obj("t", "perm", "granted", true));
-                emitDevices();
-                if (MODE_HID.equals(mode) && hidManager != null) {
-                    hidManager.prepare();
-                }
-            } else {
-                emit(obj("t", "perm", "granted", false));
-                emitToast("Bluetooth izni reddedildi. Ayarlar > Uygulamalar > İzinler'den verin.");
-            }
+        if (requestCode == REQ_BT_PERMISSIONS && hasBtPermission()) {
+            hidManager.prepare();
         }
-    }
-
-    private void promptEnableBluetooth() {
-        if (!hasBtPermissions()) return;
-        try {
-            startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), REQ_ENABLE_BT);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            emitToast("Bluetooth açma isteği başlatılamadı.");
-        }
-    }
-
-    private void startSaveFile(String filename, String mime, String content) {
-        pendingSaveContent = content == null ? "" : content;
-        String type = "application/octet-stream"; // .ino gibi uzantılara ".txt" eklenmesin
-        if (filename != null && filename.endsWith(".json")) {
-            type = "application/json";
-        }
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(type);
-        intent.putExtra(Intent.EXTRA_TITLE, filename == null ? "leistick.txt" : filename);
-        try {
-            startActivityForResult(intent, REQ_SAVE_FILE);
-        } catch (ActivityNotFoundException e) {
-            pendingSaveContent = null;
-            emitToast("Dosya kaydedilemedi: dosya yöneticisi bulunamadı.");
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_ENABLE_BT && resultCode == RESULT_OK) {
-            emitToast("Bluetooth açıldı.");
-            new Thread(() -> {
-                emitDevices();
-                if (MODE_HID.equals(mode) && hidManager != null) {
-                    hidManager.prepare();
-                }
-            }, "BT-Devices").start();
-        } else if (requestCode == REQ_SAVE_FILE) {
-            final String content = pendingSaveContent;
-            pendingSaveContent = null;
-            final Uri uri = (resultCode == RESULT_OK && data != null) ? data.getData() : null;
-            if (uri == null || content == null) return;
-            new Thread(() -> {
-                try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
-                    if (os == null) throw new IOException("Dosya açılamadı");
-                    os.write(content.getBytes(StandardCharsets.UTF_8));
-                    emitToast("Dosya kaydedildi.");
-                } catch (IOException | RuntimeException e) {
-                    emitToast("Kaydedilemedi: " + e.getMessage());
-                }
-            }, "LeiStick-Save").start();
-        }
-    }
-
-    @SuppressWarnings("deprecation")
-    private void doVibrate(String pattern) {
-        if (vibrator == null || pattern == null || !vibrator.hasVibrator()) return;
-        try {
-            String[] parts = pattern.split(",");
-            if (parts.length == 1) {
-                long ms = clampMs(Long.parseLong(parts[0].trim()));
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
-                } else {
-                    vibrator.vibrate(ms);
-                }
-            } else {
-                long[] timings = new long[parts.length + 1]; // başa 0 ms bekleme
-                for (int i = 0; i < parts.length; i++) {
-                    timings[i + 1] = clampMs(Long.parseLong(parts[i].trim()));
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vibrator.vibrate(VibrationEffect.createWaveform(timings, -1));
-                } else {
-                    vibrator.vibrate(timings, -1);
-                }
-            }
-        } catch (NumberFormatException | SecurityException ignored) {
-        }
-    }
-
-    private static long clampMs(long v) {
-        return Math.max(1L, Math.min(500L, v));
-    }
-
-    // ------------------------------------------------------------------
-    // Yaşam döngüsü
-    // ------------------------------------------------------------------
-
-    @SuppressWarnings("deprecation")
-    @Override
-    public void onBackPressed() {
-        // Önce arayüz kendi katmanlarını (modal, çekmece) kapatır; kapatacak bir şey yoksa çık.
-        webView.evaluateJavascript(
-                "(window.LeiNative&&window.LeiNative.handleBack&&window.LeiNative.handleBack())===true",
-                value -> {
-                    if (!"true".equals(value)) {
-                        finish();
-                    }
-                });
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        webView.onResume();
+        if (gyroController != null) gyroController.start();
     }
 
     @Override
     protected void onPause() {
-        webView.onPause();
+        if (gyroController != null) gyroController.stop();
+        if (gamepadView != null) gamepadView.releaseAllPointers();
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
-        // Bağlantılar Activity ile birlikte kapanır. Ekran döndürme yeniden oluşturmaya
-        // yol açmaz (manifestte configChanges tanımlı).
-        final ClassicBluetoothManager serial = serialManager;
-        final HidBluetoothManager hid = hidManager;
-        if (serial != null) serial.setListener(null);
-        if (hid != null) {
-            hid.setListener(null);
-            hid.setRegistrationListener(null);
+        if (gyroController != null) gyroController.stop();
+        if (hidManager != null) {
+            hidManager.setListener(null);
+            hidManager.release();
         }
-        // Socket/profil kapatma ana thread'i bloklayabilir; arka planda yap.
-        new Thread(() -> {
-            if (serial != null) serial.release();
-            if (hid != null) hid.release();
-        }, "BT-Release").start();
-
-        if (webView != null) {
-            webView.removeJavascriptInterface(BRIDGE_NAME);
-            ((ViewGroup) webView.getParent()).removeView(webView);
-            webView.destroy();
-            webView = null;
-        }
+        if (deviceLister != null) deviceLister.release();
         super.onDestroy();
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }
