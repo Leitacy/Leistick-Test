@@ -56,11 +56,6 @@
       z-index: 5;
     }
 
-
-    .canvas-bg {
-      background-color: #090e1a;
-    }
-    
     /* "+" butonunu ekran kaydırılsa bile sağ altta sabit tut */
     #fabAddControl {
       position: fixed !important;
@@ -70,6 +65,7 @@
 
     /* Tuval dış çerçevesi (ekran penceresi) */
     .canvas-bg {
+      background-color: #090e1a;
       position: relative;
       overflow: hidden !important;
       touch-action: none !important;
@@ -83,10 +79,8 @@
       width: 1400px;
       height: 1000px;
       transform-origin: 0 0;
-      
       will-change: transform;
     }
-
 
     .canvas-grid-visible {
       background-image:
@@ -156,6 +150,16 @@
       transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
     }
 
+    /* Kamera / Touchpad yüzeyi */
+    .touchpad-surface {
+      background-color: rgba(2, 6, 23, 0.78);
+      background-image:
+        radial-gradient(rgba(148, 163, 184, 0.2) 1px, transparent 1px);
+      background-size: 14px 14px;
+      box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.75);
+      touch-action: none;
+    }
+
     #drawerPanel {
       transition: transform 0.26s cubic-bezier(0.16, 1, 0.3, 1);
     }
@@ -216,6 +220,7 @@
           <path stroke-linecap="round" stroke-linejoin="round" d="M4 20v-7a4 4 0 014-4h12" />
         </svg>
       </button>
+
       <button id="btnScrollLock" type="button" title="Ekran Kaydırma Kilidi" aria-label="Ekran Kaydırma Kilidi"
         class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-800/80 hover:bg-slate-700 active:scale-95 border border-slate-700/70 text-slate-200 flex items-center justify-center transition-all">
         <!-- Kapalı Kilit (Varsayılan) -->
@@ -247,7 +252,7 @@
 
   <!-- ETKİLEŞİMLİ KUMANDA ÇALIŞMA ALANI (CANVAS) -->
   <main id="workspace" class="flex-1 relative overflow-hidden canvas-bg">
-    <div id="canvasStage" class"canvas-grid-visible"></div>
+    <div id="canvasStage" class="canvas-grid-visible"></div>
     <div id="emptyState" class="hidden absolute inset-0 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
       <div class="w-14 h-14 rounded-2xl bg-slate-900/90 border border-slate-800 flex items-center justify-center mb-3 text-slate-500 shadow-lg">
         <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.7" viewBox="0 0 24 24">
@@ -295,7 +300,7 @@
     <div id="serialLog" class="flex-1 overflow-y-auto thin-scroll px-3 py-1.5 font-mono text-[11px] sm:text-xs space-y-1"></div>
 
     <form id="rawSerialForm" class="hidden shrink-0 px-2.5 py-2 bg-slate-900/90 border-t border-slate-800 flex items-center gap-2">
-      <input id="inputRawSerial" type="text" autocomplete="off" placeholder="Komut gönder (örn: i, KEY:SPACE, MEDIA:VOL_UP)..."
+      <input id="inputRawSerial" type="text" autocomplete="off" placeholder="Komut gönder (örn: i, KEY:SPACE, MOUSE:10,0)..."
         class="flex-1 min-w-0 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700/80 font-mono text-xs text-cyan-300 placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
       <button type="submit"
         class="px-3.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 active:scale-95 text-white text-xs font-semibold transition-all shrink-0">
@@ -450,6 +455,49 @@
               <div class="w-9 h-5 bg-slate-700 peer-checked:bg-cyan-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
             </label>
 
+            <!-- JİROSKOP (GYRO AIM) AYARLARI -->
+            <div class="p-2.5 rounded-xl bg-slate-950/70 border border-violet-500/25 space-y-2.5">
+              <label class="flex items-center justify-between cursor-pointer">
+                <div>
+                  <div class="text-xs font-semibold text-violet-200">Jiroskop (Gyro Aim)</div>
+                  <div class="text-[10px] text-slate-400">Eğerek ince nişan (HID Fare)</div>
+                </div>
+                <input id="settingGyroEnabled" type="checkbox" class="sr-only peer" />
+                <div class="w-9 h-5 bg-slate-700 peer-checked:bg-violet-500 rounded-full relative transition-colors shrink-0 ml-2 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+              </label>
+
+              <div id="gyroSettingsWrap" class="hidden space-y-2.5 pt-2 border-t border-slate-800/90">
+                <div>
+                  <div class="flex items-center justify-between text-[11px] mb-1">
+                    <span class="text-slate-300">Hassasiyet</span>
+                    <span id="gyroSensVal" class="font-mono text-violet-300">1.5x</span>
+                  </div>
+                  <input id="settingGyroSens" type="range" min="0.2" max="5.0" step="0.1" value="1.5"
+                    class="w-full accent-violet-500" />
+                </div>
+
+                <div>
+                  <div class="flex items-center justify-between text-[11px] mb-1">
+                    <span class="text-slate-300">Ölü Bölge (Deadzone)</span>
+                    <span id="gyroDeadzoneVal" class="font-mono text-violet-300">1.5°/s</span>
+                  </div>
+                  <input id="settingGyroDeadzone" type="range" min="0" max="10" step="0.5" value="1.5"
+                    class="w-full accent-violet-500" />
+                </div>
+
+                <div class="grid grid-cols-2 gap-2 pt-0.5">
+                  <label class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                    <span class="text-[11px] text-slate-300">X Tersle</span>
+                    <input id="settingGyroInvertX" type="checkbox" class="accent-violet-500" />
+                  </label>
+                  <label class="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 cursor-pointer">
+                    <span class="text-[11px] text-slate-300">Y Tersle</span>
+                    <input id="settingGyroInvertY" type="checkbox" class="accent-violet-500" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
             <button id="btnResetDemo" type="button"
               class="w-full px-3.5 py-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25 text-left text-xs font-medium text-amber-300 flex items-center justify-between transition-colors">
               <span>Demoya Sıfırla</span>
@@ -535,7 +583,7 @@
               <span id="btHidReady" class="font-mono font-semibold text-amber-400">Hazırlanıyor...</span>
             </div>
             <p>
-              Telefon bir <strong>klavye ve medya kumandası</strong> gibi davranır. PC veya TV'de Bluetooth'tan yeni cihaz ekleyip telefonu seçin (daha önce eşleştiyse unutup yeniden eşleştirin). Ardından aşağıdan cihazı seçip <strong>Bağlan</strong>'a dokunun.
+              Telefon bir <strong>klavye, fare ve medya kumandası</strong> gibi davranır. PC veya TV'de Bluetooth'tan yeni cihaz ekleyip telefonu seçin (daha önce eşleştiyse unutup yeniden eşleştirin). Ardından aşağıdan cihazı seçip <strong>Bağlan</strong>'a dokunun.
             </p>
             <button id="btnBtOpenSettings" type="button"
               class="w-full py-2 rounded-lg bg-violet-600/80 hover:bg-violet-500 text-white text-[11px] font-semibold transition-colors">
@@ -635,7 +683,7 @@
 
         <div>
           <label for="fieldLabel" class="block text-xs font-semibold text-slate-300 mb-1.5">Kontrol İsmi</label>
-          <input id="fieldLabel" type="text" required maxlength="22" placeholder="Örn: Yön Joyistiği, Ses +, Kısa Far"
+          <input id="fieldLabel" type="text" required maxlength="22" placeholder="Örn: Yön Joyistiği, Kamera, Kısa Far"
             class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
         </div>
 
@@ -646,7 +694,7 @@
               <input type="radio" name="controlType" value="joystick" class="peer sr-only" />
               <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center transition-all">
                 <div class="text-xs font-semibold text-white">360° Joyistik</div>
-                <div class="text-[10px] text-slate-400 mt-0.5">PS Analog · 4 Yön</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">4 Yön / HID 8 Yön</div>
               </div>
             </label>
             <label class="cursor-pointer">
@@ -668,6 +716,13 @@
               <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-700 peer-checked:border-cyan-500 peer-checked:bg-cyan-500/15 text-center transition-all">
                 <div class="text-xs font-semibold text-white">Kaydırıcı</div>
                 <div class="text-[10px] text-slate-400 mt-0.5">Dikey / Yatay</div>
+              </div>
+            </label>
+            <label class="cursor-pointer col-span-2">
+              <input type="radio" name="controlType" value="touchpad" class="peer sr-only" />
+              <div class="p-2.5 rounded-xl bg-slate-950 border border-slate-700 peer-checked:border-violet-500 peer-checked:bg-violet-500/15 text-center transition-all">
+                <div class="text-xs font-semibold text-white">Kamera / Touchpad</div>
+                <div class="text-[10px] text-slate-400 mt-0.5">HID Fare · 60 Hz · Çoklu Dokunma</div>
               </div>
             </label>
           </div>
@@ -693,6 +748,26 @@
             <input id="fieldSpringReturn" type="checkbox" checked class="sr-only peer" />
             <div class="w-9 h-5 bg-slate-700 peer-checked:bg-cyan-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
           </label>
+        </div>
+
+        <!-- Kamera / Touchpad Ayarları -->
+        <div id="touchpadOptionsWrap" class="hidden space-y-3 p-3 rounded-xl bg-slate-950/70 border border-violet-500/30">
+          <div>
+            <div class="flex items-center justify-between text-xs mb-1">
+              <span class="font-semibold text-slate-300">Kamera Hassasiyeti</span>
+              <span id="fieldTouchSensVal" class="font-mono text-violet-300">1.5x</span>
+            </div>
+            <input id="fieldTouchSensitivity" type="range" min="0.3" max="5.0" step="0.1" value="1.5"
+              class="w-full accent-violet-500" />
+          </div>
+          <label class="flex items-center justify-between cursor-pointer">
+            <span class="text-xs text-slate-300">Y Eksenini Ters Çevir</span>
+            <input id="fieldTouchInvertY" type="checkbox" class="sr-only peer" />
+            <div class="w-9 h-5 bg-slate-700 peer-checked:bg-violet-500 rounded-full relative transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-4"></div>
+          </label>
+          <p class="text-[10px] text-slate-400 leading-relaxed">
+            HID modunda parmak hareketini 60 Hz hızında <span class="font-mono text-violet-300">MOUSE:dx,dy</span> paketi olarak gönderir.
+          </p>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -742,7 +817,7 @@
           </div>
 
           <p class="text-[10px] text-slate-400 leading-relaxed">
-            HID modu ipucu: <span class="font-mono text-violet-300">KEY:SPACE</span>, <span class="font-mono text-violet-300">KEY:CTRL+C</span>, <span class="font-mono text-violet-300">MEDIA:VOL_UP</span>, <span class="font-mono text-violet-300">MEDIA:PLAY_PAUSE</span> yazabilirsin.
+            HID modu ipucu: <span class="font-mono text-violet-300">KEYDOWN:SPACE</span>, <span class="font-mono text-violet-300">KEY:CTRL+C</span>, <span class="font-mono text-violet-300">MEDIA:VOL_UP</span>, <span class="font-mono text-violet-300">MOUSE:L_DOWN</span> yazabilirsin.
           </p>
         </div>
 
@@ -752,30 +827,33 @@
           <div class="grid grid-cols-2 gap-2.5">
             <div>
               <label for="fieldCmdUp" class="block text-[11px] font-semibold text-slate-300 mb-1">▲ Yukarı</label>
-              <input id="fieldCmdUp" type="text" maxlength="24" placeholder="i veya KEY:UP"
+              <input id="fieldCmdUp" type="text" maxlength="24" placeholder="i veya KEYDOWN:W"
                 class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-emerald-400 focus:outline-none focus:border-cyan-500" />
             </div>
             <div>
               <label for="fieldCmdDown" class="block text-[11px] font-semibold text-slate-300 mb-1">▼ Aşağı</label>
-              <input id="fieldCmdDown" type="text" maxlength="24" placeholder="g veya KEY:DOWN"
+              <input id="fieldCmdDown" type="text" maxlength="24" placeholder="g veya KEYDOWN:S"
                 class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-amber-400 focus:outline-none focus:border-cyan-500" />
             </div>
             <div>
               <label for="fieldCmdLeft" class="block text-[11px] font-semibold text-slate-300 mb-1">◀ Sol</label>
-              <input id="fieldCmdLeft" type="text" maxlength="24" placeholder="a veya KEY:LEFT"
+              <input id="fieldCmdLeft" type="text" maxlength="24" placeholder="a veya KEYDOWN:A"
                 class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-sky-400 focus:outline-none focus:border-cyan-500" />
             </div>
             <div>
               <label for="fieldCmdRight" class="block text-[11px] font-semibold text-slate-300 mb-1">▶ Sağ</label>
-              <input id="fieldCmdRight" type="text" maxlength="24" placeholder="d veya KEY:RIGHT"
+              <input id="fieldCmdRight" type="text" maxlength="24" placeholder="d veya KEYDOWN:D"
                 class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-violet-400 focus:outline-none focus:border-cyan-500" />
             </div>
           </div>
           <div>
             <label for="fieldCmdJoyStop" class="block text-[11px] font-semibold text-slate-300 mb-1">● Merkez / Dur Komutu</label>
-            <input id="fieldCmdJoyStop" type="text" maxlength="24" placeholder="0 (veya HID basılı tutmada KEYUP:ALL)"
+            <input id="fieldCmdJoyStop" type="text" maxlength="24" placeholder="0 (HID'de otomatik KEYUP gönderilir)"
               class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs font-mono text-cyan-400 focus:outline-none focus:border-cyan-500" />
           </div>
+          <p class="text-[10px] text-slate-400 leading-relaxed">
+            <span class="font-mono text-violet-300">KEY:</span> veya <span class="font-mono text-violet-300">KEYDOWN:</span> komutlarında 8 yönlü çapraz basım otomatik etkinleşir.
+          </p>
         </div>
 
         <!-- Akıllı Kurallar -->
@@ -955,6 +1033,11 @@
           md: { w: 152, h: 174, well: 122, cap: 54 },
           lg: { w: 168, h: 192, well: 138, cap: 62 },
         },
+        touchpad: {
+          sm: { w: 184, h: 144 },
+          md: { w: 232, h: 176 },
+          lg: { w: 296, h: 224 },
+        },
       };
 
       function getDefaultDemoControls() {
@@ -1014,13 +1097,14 @@
         },
         {
           id: 'hid_wasd',
-          name: 'PC Oyun (WASD + Aksiyon)',
-          desc: 'Basılı tutmalı WASD joyistik, Zıpla ve Koş',
+          name: 'PC Oyun (8 Yön WASD + Kamera)',
+          desc: '8 yönlü WASD joyistik, 60 Hz Kamera alanı ve aksiyon tuşları',
           controls: [
-            { id: 'hid_g_joy', type: 'joystick', label: 'WASD', color: 'cyan', size: 'lg', x: 16, y: 48, cmdUp: 'KEYDOWN:W', cmdDown: 'KEYDOWN:S', cmdLeft: 'KEYDOWN:A', cmdRight: 'KEYDOWN:D', cmdCenter: 'KEYUP:ALL' },
-            { id: 'hid_g_jump', type: 'momentary', label: 'Zıpla (Space)', color: 'emerald', size: 'md', x: 192, y: 32, cmdOn: 'KEYDOWN:SPACE', cmdOff: 'KEYUP:SPACE' },
-            { id: 'hid_g_use', type: 'momentary', label: 'Etkileşim (E)', color: 'amber', size: 'md', x: 192, y: 136, cmdOn: 'KEYDOWN:E', cmdOff: 'KEYUP:E' },
-            { id: 'hid_g_run', type: 'momentary', label: 'Koş (Shift)', color: 'violet', size: 'md', x: 192, y: 240, cmdOn: 'KEYDOWN:SHIFT', cmdOff: 'KEYUP:SHIFT' },
+            { id: 'hid_g_joy', type: 'joystick', label: 'WASD', color: 'cyan', size: 'lg', x: 16, y: 128, cmdUp: 'KEYDOWN:W', cmdDown: 'KEYDOWN:S', cmdLeft: 'KEYDOWN:A', cmdRight: 'KEYDOWN:D', cmdCenter: '' },
+            { id: 'hid_g_cam', type: 'touchpad', label: 'Kamera', color: 'violet', size: 'md', x: 208, y: 16, sensitivity: 1.6, invertY: false },
+            { id: 'hid_g_jump', type: 'momentary', label: 'Zıpla (Space)', color: 'emerald', size: 'sm', x: 208, y: 208, cmdOn: 'KEYDOWN:SPACE', cmdOff: 'KEYUP:SPACE' },
+            { id: 'hid_g_use', type: 'momentary', label: 'Etkileşim (E)', color: 'amber', size: 'sm', x: 336, y: 208, cmdOn: 'KEYDOWN:E', cmdOff: 'KEYUP:E' },
+            { id: 'hid_g_run', type: 'momentary', label: 'Koş (Shift)', color: 'rose', size: 'sm', x: 16, y: 32, cmdOn: 'KEYDOWN:SHIFT', cmdOff: 'KEYUP:SHIFT' },
           ],
         },
       ];
@@ -1037,6 +1121,11 @@
           showSerialMonitor: true,
           lineEnding: 'none',
           lastBtAddress: '',
+          gyroEnabled: false,
+          gyroSensitivity: 1.5,
+          gyroDeadzone: 1.5,
+          gyroInvertX: false,
+          gyroInvertY: false,
         },
         historyStack: [],
         redoStack: [],
@@ -1122,6 +1211,14 @@
       const settingShowGrid = $('settingShowGrid');
       const settingHaptic = $('settingHaptic');
       const settingShowSerial = $('settingShowSerial');
+      const settingGyroEnabled = $('settingGyroEnabled');
+      const gyroSettingsWrap = $('gyroSettingsWrap');
+      const settingGyroSens = $('settingGyroSens');
+      const gyroSensVal = $('gyroSensVal');
+      const settingGyroDeadzone = $('settingGyroDeadzone');
+      const gyroDeadzoneVal = $('gyroDeadzoneVal');
+      const settingGyroInvertX = $('settingGyroInvertX');
+      const settingGyroInvertY = $('settingGyroInvertY');
 
       const editModal = $('editModal');
       const editModalTitle = $('editModalTitle');
@@ -1137,6 +1234,10 @@
       const wrapCmdCenter = $('wrapCmdCenter');
       const sliderOptionsWrap = $('sliderOptionsWrap');
       const fieldSpringReturn = $('fieldSpringReturn');
+      const touchpadOptionsWrap = $('touchpadOptionsWrap');
+      const fieldTouchSensitivity = $('fieldTouchSensitivity');
+      const fieldTouchSensVal = $('fieldTouchSensVal');
+      const fieldTouchInvertY = $('fieldTouchInvertY');
 
       const joystickCmdsWrap = $('joystickCmdsWrap');
       const fieldCmdUp = $('fieldCmdUp');
@@ -1288,6 +1389,123 @@
         return '';
       }
 
+      // --- 60 Hz FARE PAKETLEYİCİ (KAMERA TOUCHPAD + JİROSKOP) ---
+
+      const mouseStream = {
+        accX: 0,
+        accY: 0,
+        timerId: null,
+      };
+
+      function flushMouseStream() {
+        const ix = Math.trunc(mouseStream.accX);
+        const iy = Math.trunc(mouseStream.accY);
+        if (ix === 0 && iy === 0) return;
+
+        mouseStream.accX -= ix;
+        mouseStream.accY -= iy;
+
+        const cx = Math.max(-127, Math.min(127, ix));
+        const cy = Math.max(-127, Math.min(127, iy));
+        if (cx !== 0 || cy !== 0) {
+          sendSerial('MOUSE:' + cx + ',' + cy, 'Fare', 'tx', true);
+        }
+      }
+
+      function queueMouseDelta(dx, dy) {
+        mouseStream.accX += dx;
+        mouseStream.accY += dy;
+        if (mouseStream.timerId === null) {
+          mouseStream.timerId = window.setInterval(() => {
+            flushMouseStream();
+            if (Math.abs(mouseStream.accX) < 0.01 && Math.abs(mouseStream.accY) < 0.01) {
+              mouseStream.accX = 0;
+              mouseStream.accY = 0;
+              window.clearInterval(mouseStream.timerId);
+              mouseStream.timerId = null;
+            }
+          }, 16); // ~60 Hz
+        }
+      }
+
+      // --- JİROSKOP (GYRO AIM) MOTORU ---
+
+      let gyroListenerBound = false;
+
+      function getScreenAngle() {
+        if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number') {
+          return window.screen.orientation.angle;
+        }
+        return typeof window.orientation === 'number' ? window.orientation : 0;
+      }
+
+      function onGyroMotion(e) {
+        if (!appState.settings.gyroEnabled || appState.mode !== 'play') return;
+        const rr = e.rotationRate;
+        if (!rr) return;
+
+        const alpha = Number(rr.alpha) || 0;
+        const beta = Number(rr.beta) || 0;
+        const gamma = Number(rr.gamma) || 0;
+
+        const angle = getScreenAngle();
+        let rawX = 0;
+        let rawY = 0;
+
+        if (angle === 90) {
+          rawX = -alpha;
+          rawY = -gamma;
+        } else if (angle === 270 || angle === -90) {
+          rawX = -alpha;
+          rawY = gamma;
+        } else {
+          rawX = -gamma;
+          rawY = -beta;
+        }
+
+        const deadzone = Number(appState.settings.gyroDeadzone) || 0;
+        const applyDeadzone = (v) => {
+          const abs = Math.abs(v);
+          if (abs <= deadzone) return 0;
+          return Math.sign(v) * (abs - deadzone);
+        };
+
+        let dx = applyDeadzone(rawX);
+        let dy = applyDeadzone(rawY);
+        if (dx === 0 && dy === 0) return;
+
+        if (appState.settings.gyroInvertX) dx = -dx;
+        if (appState.settings.gyroInvertY) dy = -dy;
+
+        const sens = (Number(appState.settings.gyroSensitivity) || 1.5) * 0.14;
+        queueMouseDelta(dx * sens, dy * sens);
+      }
+
+      function syncGyroListener() {
+        const shouldRun = Boolean(appState.settings.gyroEnabled);
+        if (shouldRun && !gyroListenerBound) {
+          if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+            DeviceMotionEvent.requestPermission().then((res) => {
+              if (res === 'granted') {
+                window.addEventListener('devicemotion', onGyroMotion, { passive: true });
+                gyroListenerBound = true;
+              } else {
+                appState.settings.gyroEnabled = false;
+                saveSettings();
+                applySettingsToUI();
+                showToast('Jiroskop izni verilmedi');
+              }
+            }).catch(() => {});
+          } else {
+            window.addEventListener('devicemotion', onGyroMotion, { passive: true });
+            gyroListenerBound = true;
+          }
+        } else if (!shouldRun && gyroListenerBound) {
+          window.removeEventListener('devicemotion', onGyroMotion);
+          gyroListenerBound = false;
+        }
+      }
+
       // --- DONANIM BAĞLANTISI (SIMÜLASYON, SERİ SPP & KUMANDA HID) ---
 
       function currentTransportTag() {
@@ -1351,7 +1569,6 @@
         btCompatWarning.classList.toggle('hidden', Boolean(nativeBT));
         btPermWarning.classList.toggle('hidden', !(nativeBT && !bt.permission));
 
-        // Mod butonları (Seri / HID)
         document.querySelectorAll('.bt-mode-btn').forEach((btn) => {
           const active = btn.dataset.btMode === bt.mode;
           const activeColor = btn.dataset.btMode === 'hid' ? 'bg-violet-600 text-white shadow' : 'bg-sky-600 text-white shadow';
@@ -1603,6 +1820,7 @@
       };
 
       function handleIncomingRxChunk(chunk, sourceTag) {
+        if (!appState.settings.showSerialMonitor) return;
         const cleaned = chunk.replace(/\r/g, '');
         if (!cleaned) return;
         const bt = hwState.bt;
@@ -1621,9 +1839,12 @@
         }
       }
 
-      // --- ÇİFT YÖNLÜ SERİ MONİTÖR ---
+      // --- DÜŞÜK GECİKMELİ SERİ MONİTÖR & GÖNDERİM ---
 
       function logSerialEvent(payload, sourceLabel, level, targetTag) {
+        // Seri Monitör kapalıyken DOM çizim yükünü sıfırla
+        if (!appState.settings.showSerialMonitor) return;
+
         const lvl = level || 'tx';
         const now = new Date();
         const time = now.toTimeString().slice(0, 8);
@@ -1669,27 +1890,28 @@
         }
 
         serialLog.appendChild(line);
-        while (serialLog.children.length > 150) {
+        while (serialLog.children.length > 120) {
           serialLog.removeChild(serialLog.firstChild);
         }
         serialLog.scrollTop = serialLog.scrollHeight;
       }
 
-      function sendSerial(payload, sourceLabel, level) {
+      function sendSerial(payload, sourceLabel, level, skipLog) {
         const lvl = level || 'tx';
         if (lvl === 'blocked' || lvl === 'system') {
-          logSerialEvent(payload, sourceLabel, lvl);
+          if (!skipLog) logSerialEvent(payload, sourceLabel, lvl);
           return;
         }
         if (payload === undefined || payload === null || payload === '') return;
 
-        const wireText = String(payload) + getLineEndingStr();
-        const tag = currentTransportTag();
-
-        logSerialEvent(String(payload), sourceLabel, lvl, tag);
-
+        // Önce donanıma gönder (en düşük gecikme)
         if (hwState.activeTransport === 'bt' && nativeBT) {
-          try { nativeBT.send(wireText); } catch (e) {}
+          try { nativeBT.send(String(payload) + getLineEndingStr()); } catch (e) {}
+        }
+
+        // Seri Monitör kapalıysa veya yüksek hızlı fare akışıysa DOM'a dokunma
+        if (!skipLog && appState.settings.showSerialMonitor) {
+          logSerialEvent(String(payload), sourceLabel, lvl, currentTransportTag());
         }
       }
 
@@ -1709,6 +1931,7 @@
         };
 
         appState.controls.forEach((c) => {
+          if (c.type === 'touchpad') return;
           if (c.type === 'joystick') {
             addCmd(c.cmdUp, c.label + ' - Yukari');
             addCmd(c.cmdDown, c.label + ' - Asagi');
@@ -2006,8 +2229,18 @@
         settingShowSerial.checked = appState.settings.showSerialMonitor;
         selectLineEnding.value = appState.settings.lineEnding || 'none';
 
+        settingGyroEnabled.checked = Boolean(appState.settings.gyroEnabled);
+        gyroSettingsWrap.classList.toggle('hidden', !appState.settings.gyroEnabled);
+        settingGyroSens.value = appState.settings.gyroSensitivity ?? 1.5;
+        gyroSensVal.textContent = Number(settingGyroSens.value).toFixed(1) + 'x';
+        settingGyroDeadzone.value = appState.settings.gyroDeadzone ?? 1.5;
+        gyroDeadzoneVal.textContent = Number(settingGyroDeadzone.value).toFixed(1) + '°/s';
+        settingGyroInvertX.checked = Boolean(appState.settings.gyroInvertX);
+        settingGyroInvertY.checked = Boolean(appState.settings.gyroInvertY);
+
         canvasStage.classList.toggle('canvas-grid-visible', appState.settings.showGrid);
         serialPanel.classList.toggle('hidden', !appState.settings.showSerialMonitor);
+        syncGyroListener();
       }
 
       // --- MOD YÖNETİMİ ---
@@ -2034,6 +2267,7 @@
       function getControlDimensions(ctrl) {
         const sizeKey = ctrl.size || 'md';
         if (ctrl.type === 'joystick') return SIZE_DIMENSIONS.joystick[sizeKey] || SIZE_DIMENSIONS.joystick.lg;
+        if (ctrl.type === 'touchpad') return SIZE_DIMENSIONS.touchpad[sizeKey] || SIZE_DIMENSIONS.touchpad.md;
         if (ctrl.type === 'slider') {
           return ctrl.orientation === 'horizontal'
             ? (SIZE_DIMENSIONS.sliderHorizontal[sizeKey] || SIZE_DIMENSIONS.sliderHorizontal.md)
@@ -2092,7 +2326,21 @@
           : '';
         const ruleBadgesHtml = buildRuleBadgesHtml(ctrl, blockingMaster, isEdit);
 
-        if (ctrl.type === 'joystick') {
+        if (ctrl.type === 'touchpad') {
+          const sens = Number.isFinite(Number(ctrl.sensitivity)) ? Number(ctrl.sensitivity) : 1.5;
+          el.classList.add('p-2', 'flex', 'flex-col', 'gap-1.5');
+          el.innerHTML =
+            editBadgeHtml +
+            '<div class="w-full flex items-center justify-between gap-1 px-0.5">' +
+              '<span class="text-[11px] font-bold text-white truncate">' + escapeHtml(ctrl.label) + '</span>' +
+              '<span class="tp-status text-[9px] font-mono font-semibold ' + theme.text + ' shrink-0">' + (isLocked ? '🔒' : sens.toFixed(1) + 'x') + '</span>' +
+            '</div>' +
+            '<div class="touchpad-surface relative flex-1 w-full rounded-xl border border-slate-700/80 overflow-hidden flex items-center justify-center">' +
+              '<div class="w-6 h-px bg-slate-700/70 pointer-events-none"></div>' +
+              '<div class="h-6 w-px bg-slate-700/70 absolute pointer-events-none"></div>' +
+              '<div class="tp-dot hidden absolute w-7 h-7 -ml-3.5 -mt-3.5 rounded-full border-2 ' + theme.border + ' ' + theme.soft + ' pointer-events-none"></div>' +
+            '</div>';
+        } else if (ctrl.type === 'joystick') {
           el.classList.add('p-2.5', 'flex', 'flex-col', 'items-center', 'justify-between');
           el.innerHTML =
             editBadgeHtml +
@@ -2198,7 +2446,7 @@
         return el;
       }
 
-            // --- TASARIM MODU ---
+      // --- TASARIM MODU ---
 
       function bindEditModeEvents(el, ctrl) {
         let startX = 0, startY = 0;
@@ -2268,9 +2516,6 @@
         el.addEventListener('pointercancel', finishDrag);
       }
 
-
-        
-
       // --- KONTROL MODU ---
 
       function handleLockedTap(el, ctrl, blockingMaster) {
@@ -2283,11 +2528,79 @@
         if (blockingMaster) {
           el.addEventListener('pointerdown', (e) => {
             e.preventDefault();
+            e.stopPropagation();
             handleLockedTap(el, ctrl, blockingMaster);
           });
           return;
         }
 
+        // 1. KAMERA / TOUCHPAD (60 Hz + Bağımsız Çoklu Dokunma)
+        if (ctrl.type === 'touchpad') {
+          const surface = el.querySelector('.touchpad-surface');
+          const dot = el.querySelector('.tp-dot');
+          const statusEl = el.querySelector('.tp-status');
+          const sens = Number.isFinite(Number(ctrl.sensitivity)) ? Number(ctrl.sensitivity) : 1.5;
+          const invertY = Boolean(ctrl.invertY);
+
+          let activePointerId = null;
+          let lastX = 0;
+          let lastY = 0;
+
+          const moveDot = (clientX, clientY) => {
+            const rect = surface.getBoundingClientRect();
+            const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+            const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
+            dot.style.left = x + 'px';
+            dot.style.top = y + 'px';
+          };
+
+          surface.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (activePointerId !== null) return;
+            activePointerId = e.pointerId;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            try { surface.setPointerCapture(e.pointerId); } catch (err) {}
+            dot.classList.remove('hidden');
+            moveDot(e.clientX, e.clientY);
+            el.classList.add(theme.glow);
+            if (statusEl) statusEl.textContent = 'AKTİF';
+          });
+
+          surface.addEventListener('pointermove', (e) => {
+            if (e.pointerId !== activePointerId) return;
+            e.stopPropagation();
+            const dx = (e.clientX - lastX) * sens;
+            const dy = (e.clientY - lastY) * sens * (invertY ? -1 : 1);
+            lastX = e.clientX;
+            lastY = e.clientY;
+            moveDot(e.clientX, e.clientY);
+            if (dx !== 0 || dy !== 0) {
+              queueMouseDelta(dx, dy);
+            }
+          });
+
+          const releasePad = (e) => {
+            if (e.pointerId !== activePointerId) return;
+            e.stopPropagation();
+            activePointerId = null;
+            try {
+              if (surface.hasPointerCapture && surface.hasPointerCapture(e.pointerId)) {
+                surface.releasePointerCapture(e.pointerId);
+              }
+            } catch (err) {}
+            dot.classList.add('hidden');
+            el.classList.remove(theme.glow);
+            if (statusEl) statusEl.textContent = sens.toFixed(1) + 'x';
+          };
+
+          surface.addEventListener('pointerup', releasePad);
+          surface.addEventListener('pointercancel', releasePad);
+          return;
+        }
+
+        // 2. 360° JOYİSTİK (HID 8 Yönlü Çapraz + Klasik Seri 4 Yönlü)
         if (ctrl.type === 'joystick') {
           const well = el.querySelector('.ps-joystick-well');
           const cap = el.querySelector('.ps-joystick-cap');
@@ -2307,17 +2620,29 @@
             left:  'M 17.5 82.5 A 46 46 0 0 1 17.5 17.5',
           };
           const DIR_META = {
-            up:     { label: 'YUKARI', cmd: ctrl.cmdUp || '' },
-            down:   { label: 'AŞAĞI',  cmd: ctrl.cmdDown || '' },
-            left:   { label: 'SOL',    cmd: ctrl.cmdLeft || '' },
-            right:  { label: 'SAĞ',    cmd: ctrl.cmdRight || '' },
-            center: { label: 'DUR',    cmd: ctrl.cmdCenter !== undefined ? ctrl.cmdCenter : '' },
+            up:     { label: 'YUKARI', short: 'YUK', cmd: ctrl.cmdUp || '' },
+            down:   { label: 'AŞAĞI',  short: 'AŞA', cmd: ctrl.cmdDown || '' },
+            left:   { label: 'SOL',    short: 'SOL', cmd: ctrl.cmdLeft || '' },
+            right:  { label: 'SAĞ',    short: 'SAĞ', cmd: ctrl.cmdRight || '' },
+            center: { label: 'DUR',    short: 'DUR', cmd: ctrl.cmdCenter !== undefined ? ctrl.cmdCenter : '' },
           };
 
-          let activeDir = 'center';
-          let isGrabbed = false;
+          const extractHidKey = (cmd) => {
+            const s = String(cmd || '').trim();
+            if (/^KEYDOWN:/i.test(s)) return s.slice(8).trim();
+            if (/^KEY:/i.test(s)) return s.slice(4).trim();
+            return null;
+          };
 
-          const updateVisualDirection = (dir) => {
+          const isHidMultiKey = ['up', 'down', 'left', 'right'].some(
+            (d) => extractHidKey(DIR_META[d] && DIR_META[d].cmd) !== null
+          );
+
+          let activeDir = 'center';
+          let activeDirs = new Set();
+          let activePointerId = null;
+
+          const updateVisualDirections = (dirsSet) => {
             Object.keys(ticks).forEach((k) => {
               const tickEl = ticks[k];
               if (!tickEl) return;
@@ -2326,25 +2651,44 @@
                 k === 'down' ? 'bottom-1.5 left-1/2 -translate-x-1/2' :
                 k === 'left' ? 'left-1.5 top-1/2 -translate-y-1/2' :
                 'right-1.5 top-1/2 -translate-y-1/2';
-              tickEl.className = k === dir
+              tickEl.className = dirsSet.has(k)
                 ? ('joy-tick-' + k + ' absolute ' + posClass + ' text-[9px] font-bold ' + theme.text + ' scale-125 transition-all pointer-events-none')
                 : ('joy-tick-' + k + ' absolute ' + posClass + ' text-[8px] font-bold text-slate-500 transition-all pointer-events-none');
             });
 
-            if (dir === 'center') {
+            if (dirsSet.size === 0) {
               glowSvg.classList.add('opacity-0');
               glowSvg.classList.remove('opacity-100');
               el.classList.remove(theme.glow);
               dirLabel.textContent = 'DUR';
               dirLabel.className = 'joy-dir-label text-[9px] font-mono font-semibold text-slate-400 shrink-0';
             } else {
-              glowArc.setAttribute('d', ARC_PATHS[dir]);
+              const list = Array.from(dirsSet);
+              glowArc.setAttribute('d', ARC_PATHS[list[0]]);
               glowSvg.classList.remove('opacity-0');
               glowSvg.classList.add('opacity-100');
               el.classList.add(theme.glow);
-              dirLabel.textContent = DIR_META[dir].label;
+              dirLabel.textContent = list.length === 1
+                ? DIR_META[list[0]].label
+                : list.map((d) => DIR_META[d].short).join('+');
               dirLabel.className = 'joy-dir-label text-[9px] font-mono font-semibold ' + theme.text + ' shrink-0';
             }
+          };
+
+          const applyHidDirs = (nextDirs) => {
+            activeDirs.forEach((d) => {
+              if (!nextDirs.has(d)) {
+                const k = extractHidKey(DIR_META[d] && DIR_META[d].cmd);
+                if (k) sendSerial('KEYUP:' + k, ctrl.label + ' (-' + k + ')');
+              }
+            });
+            nextDirs.forEach((d) => {
+              if (!activeDirs.has(d)) {
+                const k = extractHidKey(DIR_META[d] && DIR_META[d].cmd);
+                if (k) sendSerial('KEYDOWN:' + k, ctrl.label + ' (+' + k + ')');
+              }
+            });
+            activeDirs = nextDirs;
           };
 
           const updateStickFromPointer = (clientX, clientY) => {
@@ -2365,6 +2709,31 @@
             }
             cap.style.transform = 'translate3d(' + dx.toFixed(1) + 'px, ' + dy.toFixed(1) + 'px, 0)';
 
+            if (isHidMultiKey) {
+              const nextDirs = new Set();
+              if (dist > deadzone) {
+                const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                if (deg >= -22.5 && deg < 22.5) { nextDirs.add('right'); }
+                else if (deg >= 22.5 && deg < 67.5) { nextDirs.add('right'); nextDirs.add('down'); }
+                else if (deg >= 67.5 && deg < 112.5) { nextDirs.add('down'); }
+                else if (deg >= 112.5 && deg < 157.5) { nextDirs.add('down'); nextDirs.add('left'); }
+                else if (deg >= 157.5 || deg < -157.5) { nextDirs.add('left'); }
+                else if (deg >= -157.5 && deg < -112.5) { nextDirs.add('left'); nextDirs.add('up'); }
+                else if (deg >= -112.5 && deg < -67.5) { nextDirs.add('up'); }
+                else { nextDirs.add('up'); nextDirs.add('right'); }
+              }
+
+              const changed = nextDirs.size !== activeDirs.size || Array.from(nextDirs).some((d) => !activeDirs.has(d));
+              if (changed) {
+                applyHidDirs(nextDirs);
+                activeDir = nextDirs.size ? Array.from(nextDirs)[0] : 'center';
+                updateVisualDirections(nextDirs);
+                triggerHaptic(nextDirs.size === 0 ? 10 : 14);
+              }
+              return;
+            }
+
+            // Klasik Seri (Arduino / ESP32) 4 Yönlü Mod
             let nextDir = 'center';
             if (dist > deadzone) {
               const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
@@ -2376,7 +2745,7 @@
 
             if (nextDir !== activeDir) {
               activeDir = nextDir;
-              updateVisualDirection(activeDir);
+              updateVisualDirections(activeDir === 'center' ? new Set() : new Set([activeDir]));
               triggerHaptic(activeDir === 'center' ? 10 : 16);
               sendSerial(DIR_META[activeDir].cmd, ctrl.label + ' (' + DIR_META[activeDir].label + ')');
             }
@@ -2385,29 +2754,41 @@
           well.addEventListener('pointerdown', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            isGrabbed = true;
+            if (activePointerId !== null) return;
+            activePointerId = e.pointerId;
             try { well.setPointerCapture(e.pointerId); } catch (err) {}
             cap.classList.remove('spring-back');
             updateStickFromPointer(e.clientX, e.clientY);
           });
 
           well.addEventListener('pointermove', (e) => {
-            if (!isGrabbed) return;
+            if (e.pointerId !== activePointerId) return;
+            e.stopPropagation();
             updateStickFromPointer(e.clientX, e.clientY);
           });
 
           const releaseStick = (e) => {
-            if (!isGrabbed) return;
-            isGrabbed = false;
+            if (e.pointerId !== activePointerId) return;
+            e.stopPropagation();
+            activePointerId = null;
             try {
               if (well.hasPointerCapture && well.hasPointerCapture(e.pointerId)) well.releasePointerCapture(e.pointerId);
             } catch (err) {}
             cap.classList.add('spring-back');
             cap.style.transform = 'translate3d(0px, 0px, 0px)';
 
+            if (isHidMultiKey) {
+              if (activeDirs.size > 0) {
+                applyHidDirs(new Set());
+                activeDir = 'center';
+                updateVisualDirections(new Set());
+              }
+              return;
+            }
+
             if (activeDir !== 'center') {
               activeDir = 'center';
-              updateVisualDirection('center');
+              updateVisualDirections(new Set());
               sendSerial(DIR_META.center.cmd, ctrl.label + ' (DUR)');
             }
           };
@@ -2417,21 +2798,24 @@
           return;
         }
 
+        // 3. ANLIK BUTON (Bağımsız Çoklu Dokunma)
         if (ctrl.type === 'momentary') {
-          let isPressed = false;
+          let activePointerId = null;
           el.addEventListener('pointerdown', (e) => {
             e.preventDefault();
+            e.stopPropagation();
+            if (activePointerId !== null) return;
+            activePointerId = e.pointerId;
             try { el.setPointerCapture(e.pointerId); } catch (err) {}
-            if (isPressed) return;
-            isPressed = true;
             el.classList.add('is-pressed', theme.glow, theme.soft);
             triggerHaptic(18);
             sendSerial(ctrl.cmdOn, ctrl.label);
           });
 
           const release = (e) => {
-            if (!isPressed) return;
-            isPressed = false;
+            if (e.pointerId !== activePointerId) return;
+            e.stopPropagation();
+            activePointerId = null;
             try {
               if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
             } catch (err) {}
@@ -2444,9 +2828,11 @@
           return;
         }
 
+        // 4. ANAHTAR (TOGGLE)
         if (ctrl.type === 'toggle') {
           el.addEventListener('pointerdown', (e) => {
             e.preventDefault();
+            e.stopPropagation();
             if (!ctrl.state) {
               const normGroup = (ctrl.groupName || '').trim().toLowerCase();
               const myPriority = Number.isFinite(Number(ctrl.priority)) ? Number(ctrl.priority) : 1;
@@ -2491,6 +2877,7 @@
           return;
         }
 
+        // 5. KAYDIRICI (SLIDER)
         if (ctrl.type === 'slider') {
           const track = el.querySelector('.slider-track');
           const thumb = el.querySelector('.slider-thumb');
@@ -2498,7 +2885,7 @@
           const isHorizontal = ctrl.orientation === 'horizontal';
           const isSpring = ctrl.springReturn !== false;
           let currentZone = 'center';
-          let isSliding = false;
+          let activePointerId = null;
 
           const updateFromPointer = (clientX, clientY) => {
             const rect = track.getBoundingClientRect();
@@ -2551,20 +2938,24 @@
 
           el.addEventListener('pointerdown', (e) => {
             e.preventDefault();
-            isSliding = true;
+            e.stopPropagation();
+            if (activePointerId !== null) return;
+            activePointerId = e.pointerId;
             try { el.setPointerCapture(e.pointerId); } catch (err) {}
             thumb.classList.remove('spring-back');
             updateFromPointer(e.clientX, e.clientY);
           });
 
           el.addEventListener('pointermove', (e) => {
-            if (!isSliding) return;
+            if (e.pointerId !== activePointerId) return;
+            e.stopPropagation();
             updateFromPointer(e.clientX, e.clientY);
           });
 
           const onRelease = (e) => {
-            if (!isSliding) return;
-            isSliding = false;
+            if (e.pointerId !== activePointerId) return;
+            e.stopPropagation();
+            activePointerId = null;
             try {
               if (el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) el.releasePointerCapture(e.pointerId);
             } catch (err) {}
@@ -2748,16 +3139,18 @@
         const isSlider = type === 'slider';
         const isJoystick = type === 'joystick';
         const isToggle = type === 'toggle';
+        const isTouchpad = type === 'touchpad';
 
         sliderOptionsWrap.classList.toggle('hidden', !isSlider);
-        standardCmdsWrap.classList.toggle('hidden', isJoystick);
+        touchpadOptionsWrap.classList.toggle('hidden', !isTouchpad);
+        standardCmdsWrap.classList.toggle('hidden', isJoystick || isTouchpad);
         joystickCmdsWrap.classList.toggle('hidden', !isJoystick);
         wrapCmdCenter.classList.toggle('hidden', !isSlider);
 
         masterToggleOption.classList.toggle('hidden', !isToggle);
         groupPriorityWrap.classList.toggle('hidden', !isToggle);
 
-        fieldCmdOn.required = !isJoystick;
+        fieldCmdOn.required = !isJoystick && !isTouchpad;
         fieldCmdOff.required = isToggle || isSlider;
         fieldCmdCenter.required = isSlider;
         fieldCmdUp.required = isJoystick;
@@ -2788,6 +3181,9 @@
           fieldCmdOff.value = ctrl.cmdOff !== undefined ? ctrl.cmdOff : '';
           fieldCmdCenter.value = ctrl.cmdCenter !== undefined ? ctrl.cmdCenter : 's';
           fieldSpringReturn.checked = ctrl.springReturn !== false;
+          fieldTouchSensitivity.value = Number.isFinite(Number(ctrl.sensitivity)) ? Number(ctrl.sensitivity) : 1.5;
+          fieldTouchSensVal.textContent = Number(fieldTouchSensitivity.value).toFixed(1) + 'x';
+          fieldTouchInvertY.checked = Boolean(ctrl.invertY);
           fieldCmdUp.value = ctrl.cmdUp || 'i';
           fieldCmdDown.value = ctrl.cmdDown || 'g';
           fieldCmdLeft.value = ctrl.cmdLeft || 'a';
@@ -2816,10 +3212,13 @@
           fieldCmdOff.value = hwState.bt.mode === 'hid' ? '' : '0';
           fieldCmdCenter.value = '0';
           fieldSpringReturn.checked = true;
-          fieldCmdUp.value = hwState.bt.mode === 'hid' ? 'KEY:UP' : 'i';
-          fieldCmdDown.value = hwState.bt.mode === 'hid' ? 'KEY:DOWN' : 'g';
-          fieldCmdLeft.value = hwState.bt.mode === 'hid' ? 'KEY:LEFT' : 'a';
-          fieldCmdRight.value = hwState.bt.mode === 'hid' ? 'KEY:RIGHT' : 'd';
+          fieldTouchSensitivity.value = 1.5;
+          fieldTouchSensVal.textContent = '1.5x';
+          fieldTouchInvertY.checked = false;
+          fieldCmdUp.value = hwState.bt.mode === 'hid' ? 'KEYDOWN:W' : 'i';
+          fieldCmdDown.value = hwState.bt.mode === 'hid' ? 'KEYDOWN:S' : 'g';
+          fieldCmdLeft.value = hwState.bt.mode === 'hid' ? 'KEYDOWN:A' : 'a';
+          fieldCmdRight.value = hwState.bt.mode === 'hid' ? 'KEYDOWN:D' : 'd';
           fieldCmdJoyStop.value = hwState.bt.mode === 'hid' ? '' : '0';
           fieldIsMaster.checked = false;
           fieldGroupName.value = '';
@@ -2849,6 +3248,9 @@
           if (checkedType) updateFormFieldsByType(checkedType.value);
         });
       });
+      fieldTouchSensitivity.addEventListener('input', () => {
+        fieldTouchSensVal.textContent = Number(fieldTouchSensitivity.value).toFixed(1) + 'x';
+      });
 
       controlForm.addEventListener('submit', (e) => {
         e.preventDefault();
@@ -2857,7 +3259,9 @@
         const size = controlForm.querySelector('input[name="controlSize"]:checked').value;
         const orientation = controlForm.querySelector('input[name="sliderOrientation"]:checked').value;
         const springReturn = fieldSpringReturn.checked;
-        const label = fieldLabel.value.trim() || 'Kontrol';
+        const sensitivity = parseFloat(fieldTouchSensitivity.value) || 1.5;
+        const invertY = fieldTouchInvertY.checked;
+        const label = fieldLabel.value.trim() || (type === 'touchpad' ? 'Kamera' : 'Kontrol');
 
         const cmdOn = fieldCmdOn.value.trim();
         const cmdOff = fieldCmdOff.value.trim();
@@ -2879,7 +3283,7 @@
           const existing = appState.controls.find((c) => c.id === id);
           if (existing) {
             Object.assign(existing, {
-              type, size, orientation, springReturn, label,
+              type, size, orientation, springReturn, sensitivity, invertY, label,
               color: appState.selectedColor,
               cmdOn, cmdOff, cmdCenter, cmdUp, cmdDown, cmdLeft, cmdRight,
               isMaster, masterId: masterId === id ? '' : masterId, groupName, priority,
@@ -2889,7 +3293,7 @@
         } else {
           const offset = (appState.controls.length * 16) % 112;
           appState.controls.push({
-            id: 'ctrl_' + Date.now(), type, size, orientation, springReturn, label,
+            id: 'ctrl_' + Date.now(), type, size, orientation, springReturn, sensitivity, invertY, label,
             color: appState.selectedColor, x: 16 + offset, y: 32 + offset,
             cmdOn, cmdOff, cmdCenter, cmdUp, cmdDown, cmdLeft, cmdRight,
             isMaster, masterId, groupName, priority, state: false, sliderRatio: 0.5,
@@ -2957,12 +3361,14 @@
           pushHistorySnapshot();
           appState.controls = parsed.map((c, idx) => ({
             id: c.id || ('ctrl_imp_' + Date.now() + '_' + idx),
-            type: ['momentary', 'toggle', 'slider', 'joystick'].includes(c.type) ? c.type : 'momentary',
+            type: ['momentary', 'toggle', 'slider', 'joystick', 'touchpad'].includes(c.type) ? c.type : 'momentary',
             label: String(c.label).slice(0, 22),
             color: COLOR_THEMES[c.color] ? c.color : 'cyan',
             size: ['sm', 'md', 'lg'].includes(c.size) ? c.size : 'md',
             orientation: c.orientation === 'horizontal' ? 'horizontal' : 'vertical',
             springReturn: c.springReturn !== false,
+            sensitivity: Number.isFinite(Number(c.sensitivity)) ? Number(c.sensitivity) : 1.5,
+            invertY: Boolean(c.invertY),
             x: Number.isFinite(c.x) ? c.x : 16,
             y: Number.isFinite(c.y) ? c.y : 32,
             cmdOn: c.cmdOn !== undefined ? String(c.cmdOn) : '1',
@@ -2988,12 +3394,10 @@
         }
       });
 
-      // --- OLAY DİNLEYİCİLERİ ---
-
-            // === TUVAL BOYUTU, PAN & PINCH-TO-ZOOM MOTORU ===
-      const CANVAS_W = 1400; // Normal telefon ekranının ~4 katı alan
+      // === TUVAL BOYUTU, PAN & PINCH-TO-ZOOM MOTORU ===
+      const CANVAS_W = 1400;
       const CANVAS_H = 1000;
-      const MAX_ZOOM = 1.25; // Maksimum %125 yakınlaştırma
+      const MAX_ZOOM = 1.25;
 
       let isScrollLocked = true;
       let panX = 0;
@@ -3003,10 +3407,9 @@
       const canvasViewport = document.querySelector('.canvas-bg');
       const canvasStage = document.getElementById('canvasStage');
       const btnScrollLock = document.getElementById('btnScrollLock');
-    
+
       function getMinZoom() {
         if (!canvasViewport) return 0.3;
-        // Buton koyulabilecek tüm alan (1400x1000) ekrana sığana kadar uzaklaştır
         return Math.min(
           canvasViewport.clientWidth / CANVAS_W,
           canvasViewport.clientHeight / CANVAS_H,
@@ -3040,7 +3443,6 @@
         canvasStage.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoom})`;
       }
 
-      // Kilit Butonu: Kilitlenince panX, panY ve zoom SIFIRLANMAZ, olduğu yerde kalır
       if (btnScrollLock) {
         btnScrollLock.addEventListener('click', () => {
           isScrollLocked = !isScrollLocked;
@@ -3052,7 +3454,6 @@
         });
       }
 
-      // Tek Parmak Kaydırma + İki Parmak Yakınlaştırma/Uzaklaştırma (Sadece Kilit Açıkken)
       const activePointers = new Map();
       let lastPinchDist = null;
       let lastPanPoint = null;
@@ -3060,7 +3461,6 @@
       if (canvasViewport) {
         canvasViewport.addEventListener('pointerdown', (e) => {
           if (isScrollLocked) return;
-          // Bir kontrol butonunun üstünden başlandıysa tuvali kaydırma
           if (e.target.closest('.control-item, [data-control-id], .ctrl')) return;
 
           activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -3073,7 +3473,7 @@
             const pts = Array.from(activePointers.values());
             lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
             lastPanPoint = null;
-          }      
+          }
         });
 
         canvasViewport.addEventListener('pointermove', (e) => {
@@ -3096,7 +3496,6 @@
               const oldZoom = zoom;
               const newZoom = Math.min(MAX_ZOOM, Math.max(getMinZoom(), oldZoom * (dist / lastPinchDist)));
 
-              // İki parmağın orta noktasını sabit tutarak yakınlaştır
               panX = midX - ((midX - panX) / oldZoom) * newZoom;
               panY = midY - ((midY - panY) / oldZoom) * newZoom;
               zoom = newZoom;
@@ -3104,15 +3503,15 @@
             }
             lastPinchDist = dist;
           }
-         });
+        });
 
         const endPointer = (e) => {
-            activePointers.delete(e.pointerId);
+          activePointers.delete(e.pointerId);
           if (activePointers.size === 1) {
             const p = Array.from(activePointers.values())[0];
             lastPanPoint = { x: p.x, y: p.y };
             lastPinchDist = null;
-          }else {
+          } else {
             lastPanPoint = null;
             lastPinchDist = null;
           }
@@ -3124,7 +3523,7 @@
         applyCanvasTransform();
       }
 
-
+      // --- OLAY DİNLEYİCİLERİ ---
 
       $('btnOpenDrawer').addEventListener('click', openDrawer);
       $('btnCloseDrawer').addEventListener('click', closeDrawer);
@@ -3226,6 +3625,25 @@
       settingHaptic.addEventListener('change', (e) => { appState.settings.hapticFeedback = e.target.checked; saveSettings(); });
       settingShowSerial.addEventListener('change', (e) => { appState.settings.showSerialMonitor = e.target.checked; saveSettings(); applySettingsToUI(); });
 
+      settingGyroEnabled.addEventListener('change', (e) => {
+        appState.settings.gyroEnabled = e.target.checked;
+        saveSettings();
+        applySettingsToUI();
+        showToast(appState.settings.gyroEnabled ? 'Jiroskop (Gyro Aim) açıldı' : 'Jiroskop kapatıldı');
+      });
+      settingGyroSens.addEventListener('input', (e) => {
+        appState.settings.gyroSensitivity = parseFloat(e.target.value) || 1.5;
+        gyroSensVal.textContent = appState.settings.gyroSensitivity.toFixed(1) + 'x';
+        saveSettings();
+      });
+      settingGyroDeadzone.addEventListener('input', (e) => {
+        appState.settings.gyroDeadzone = parseFloat(e.target.value) || 0;
+        gyroDeadzoneVal.textContent = appState.settings.gyroDeadzone.toFixed(1) + '°/s';
+        saveSettings();
+      });
+      settingGyroInvertX.addEventListener('change', (e) => { appState.settings.gyroInvertX = e.target.checked; saveSettings(); });
+      settingGyroInvertY.addEventListener('change', (e) => { appState.settings.gyroInvertY = e.target.checked; saveSettings(); });
+
       $('btnClearSerial').addEventListener('click', () => { serialLog.innerHTML = ''; showToast('Seri monitör temizlendi'); });
       $('btnToggleSerialSize').addEventListener('click', () => {
         appState.serialExpanded = !appState.serialExpanded;
@@ -3281,4 +3699,4 @@
     })();
   </script>
 </body>
-</html>Hid
+</html>
